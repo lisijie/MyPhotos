@@ -68,6 +68,7 @@ struct SidebarView: View {
             }
         }
         .listStyle(.sidebar)
+        .labelStyle(SidebarIconLabelStyle())
         .scrollContentBackground(.hidden)
         .background {
             sidebarBackground
@@ -146,11 +147,11 @@ struct FolderSidebarRow: View {
             } label: {
                 Image(systemName: model.isFolderExpanded(folder.id) ? "chevron.down" : "chevron.right")
                     .font(.system(size: 8, weight: .semibold))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(.secondary)
                     .frame(width: 16, height: 16)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(.plain)
             .controlSize(.mini)
             Image(systemName: "folder")
                 .font(.system(size: 11.5))
@@ -162,5 +163,17 @@ struct FolderSidebarRow: View {
         }
         .padding(.leading, CGFloat(min(depth, 5)) * 12)
         .tag(SidebarItemID.folder(id: folder.id, name: folder.displayName))
+    }
+}
+
+
+private struct SidebarIconLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 7) {
+            configuration.icon
+                .foregroundStyle(.secondary)
+                .frame(width: 16)
+            configuration.title
+        }
     }
 }
