@@ -98,6 +98,10 @@ final class AppModel {
     private(set) var viewerRequestToken = 0
     private(set) var pendingDeleteItems: [PhotoItem] = []
     private(set) var isDeleting = false
+    var showAddToAlbumSheet = false
+    private(set) var albumItemsToAdd: [PhotoItem] = []
+    private(set) var isAddingToAlbum = false
+    private(set) var albumMutationError: String?
     var toast: String?
 
     // Settings/cache
@@ -1032,6 +1036,82 @@ final class AppModel {
 
     func toggleViewerFilmstrip() {
         viewerFilmstripVisible.toggle()
+    }
+
+    // MARK: - Albums
+
+    func prepareAddToAlbum(for item: PhotoItem) {
+        if !selection.contains(item.stableKey) {
+            selectOnly(item)
+        }
+        var targets = selectedItems
+        if targets.isEmpty { targets = [item] }
+        albumItemsToAdd = targets
+        albumMutationError = nil
+        showAddToAlbumSheet = true
+    }
+
+    func cancelAddToAlbum() {
+        guard !isAddingToAlbum else { return }
+        showAddToAlbumSheet = false
+        albumItemsToAdd = []
+        albumMutationError = nil
+    }
+
+    func addToAlbum(_ album: PhotoAlbum) {
+        guard !isAddingToAlbum, let service, !albumItemsToAdd.isEmpty else { return }
+        let targets = albumItemsToAdd
+        isAddingToAlbum = true
+        albumMutationError = nil
+        Task {
+            do {
+                try await service.addItemsToAlbum(album.id, items: targets)
+                isAddingToAlbum = false
+                showAddToAlbumSheet = false
+                albumItemsToAdd = []
+                await refreshAlbums()
+                if case .album(let id, _) = currentScope, id == album.id {
+                    await loadPage(reset: true)
+                }
+                showToast("已添加 \(targets.count) 项到「\(album.name)」")
+            } catch {
+                isAddingToAlbum = false
+                albumMutationError = "添加失败：\(error.localizedDescription)"
+            }
+        }
+    }
+
+    func createAlbumAndAdd(named name: String) {
+        guard !isAddingToAlbum, let service, !albumItemsToAdd.isEmpty else { return }
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            albumMutationError = "相册名称不能为空。"
+            return
+        }
+        let targets = albumItemsToAdd
+        isAddingToAlbum = true
+        albumMutationError = nil
+        Task {
+            do {
+                try await service.createAlbum(name: trimmed, items: targets)
+                isAddingToAlbum = false
+                showAddToAlbumSheet = false
+                albumItemsToAdd = []
+                await refreshAlbums()
+                showToast("已新建「\(trimmed)」并添加 \(targets.count) 项")
+            } catch {
+                isAddingToAlbum = false
+                albumMutationError = "新建失败：\(error.localizedDescription)"
+            }
+        }
+    }
+
+    private func refreshAlbums() async {
+        guard let service else { return }
+        let fetched = (try? await service.fetchAlbums()) ?? []
+        albums = fetched.sorted {
+            $0.name.localizedStandardCompare($1.name) == .orderedAscending
+        }
     }
 
     // MARK: - Delete

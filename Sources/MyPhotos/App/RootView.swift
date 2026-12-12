@@ -243,6 +243,13 @@ struct MainLibraryView: View {
                 }
             }
         }
+        .sheet(isPresented: Binding(
+            get: { model.showAddToAlbumSheet },
+            set: { if !$0 { model.cancelAddToAlbum() } }
+        )) {
+            AddToAlbumSheet()
+                .environment(model)
+        }
         .onChange(of: model.isViewerOpen) { _, isOpen in
             updateSidebarVisibilityForViewer(isOpen: isOpen, enteringFullScreen: false)
         }

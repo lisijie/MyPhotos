@@ -584,6 +584,56 @@ final class SynologyServiceHTTPTests: XCTestCase {
         XCTAssertEqual(deleteParams["id"], "[101,102]")
     }
 
+    func testAlbumAddAndCreateUseNormalAlbumV1() async throws {
+        var addParams: [String: String] = [:]
+        var createParams: [String: String] = [:]
+        MockURLProtocol.handler = { request in
+            let params = MockURLProtocol.queryItems(request)
+            if request.url?.path.hasSuffix("/auth.cgi") == true {
+                return MockURLProtocol.json(self.loginSuccess(), for: request)
+            }
+            if params["api"] == "SYNO.FotoTeam.Browse.Item" {
+                return MockURLProtocol.json(
+                    self.listResponse([self.itemJSON(id: 200, filename: "ALBUM.JPG")]),
+                    for: request
+                )
+            }
+            if params["api"] == "SYNO.Foto.Browse.NormalAlbum" {
+                if params["method"] == "add_item" {
+                    addParams = params
+                    return MockURLProtocol.json(["success": true, "data": [:]], for: request)
+                }
+                if params["method"] == "create" {
+                    createParams = params
+                    return MockURLProtocol.json(["success": true, "data": ["album": ["id": 9]]],
+                                                for: request)
+                }
+            }
+            return MockURLProtocol.json(["success": false, "error": ["code": 102]], for: request)
+        }
+
+        let service = try makeService()
+        try await service.authenticate()
+        let page = try await service.fetchItems(scope: .timeline(space: .team),
+                                                offset: 0, limit: 10)
+        let item = try XCTUnwrap(page.items.first)
+
+        try await service.addItemsToAlbum(77, items: [item])
+        XCTAssertEqual(addParams["version"], "1")
+        XCTAssertEqual(addParams["id"], "77")
+        let itemPayload = try XCTUnwrap(addParams["item"]?.data(using: .utf8))
+        let itemObjects = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: itemPayload) as? [[String: Any]]
+        )
+        XCTAssertEqual(itemObjects.first?["id"] as? Int, 200)
+        XCTAssertEqual(itemObjects.first?["type"] as? String, "photo")
+
+        try await service.createAlbum(name: "旅行", items: [item])
+        XCTAssertEqual(createParams["version"], "1")
+        XCTAssertEqual(createParams["name"], "\"旅行\"")
+        XCTAssertEqual(createParams["item"], "[200]")
+    }
+
     func testFavorites() async throws {
         var favoriteListCalls = 0
         var setFavoriteParams: [String: String] = [:]

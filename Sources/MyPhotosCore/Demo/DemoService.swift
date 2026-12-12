@@ -105,6 +105,14 @@ public actor DemoService: PhotoLibraryService {
         favorites.subtract(ids)
     }
 
+    public func addItemsToAlbum(_ albumID: Int, items: [PhotoItem]) async throws {
+        throw PhotoLibraryError.unsupported("在演示库中添加相册")
+    }
+
+    public func createAlbum(name: String, items: [PhotoItem]) async throws {
+        throw PhotoLibraryError.unsupported("在演示库中新建相册")
+    }
+
     public func albumCover(for album: PhotoAlbum) async throws -> PhotoItem? {
         library.coverItem(forAlbum: album.id)
     }

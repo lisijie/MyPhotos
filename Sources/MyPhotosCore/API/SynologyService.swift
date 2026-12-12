@@ -368,6 +368,38 @@ public actor SynologyService: PhotoLibraryService {
         return albums
     }
 
+    public func addItemsToAlbum(_ albumID: Int, items: [PhotoItem]) async throws {
+        guard !items.isEmpty else { return }
+        try await ensureLoggedIn()
+        var seen = Set<Int>()
+        let entries: [[String: Any]] = items.compactMap { item in
+            guard seen.insert(item.id).inserted else { return nil }
+            return ["id": item.id, "type": item.isVideo ? "video" : "photo"]
+        }
+        let itemJSON = try Self.jsonString(entries)
+        try await apiSuccess(
+            api: "SYNO.Foto.Browse.NormalAlbum", method: "add_item",
+            params: ["version": "1", "id": String(albumID), "item": itemJSON]
+        )
+    }
+
+    public func createAlbum(name: String, items: [PhotoItem]) async throws {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { throw PhotoLibraryError.server(message: "相册名称不能为空。") }
+        try await ensureLoggedIn()
+        var seen = Set<Int>()
+        let ids = items.compactMap { item in
+            seen.insert(item.id).inserted ? item.id : nil
+        }
+        let itemJSON = try Self.jsonString(ids)
+        let nameArray = try Self.jsonString([trimmed])
+        let quotedName = String(nameArray.dropFirst().dropLast())
+        try await apiSuccess(
+            api: "SYNO.Foto.Browse.NormalAlbum", method: "create",
+            params: ["version": "1", "name": quotedName, "item": itemJSON]
+        )
+    }
+
     public func fetchFolders(parentID: Int?, space: PhotoSpace) async throws -> [PhotoFolder] {
         try await ensureLoggedIn()
         let api = "\(space.apiPrefix).Browse.Folder"
@@ -909,6 +941,14 @@ public actor SynologyService: PhotoLibraryService {
     }
 
     // MARK: - Helpers
+
+    private static func jsonString(_ object: Any) throws -> String {
+        let data = try JSONSerialization.data(withJSONObject: object, options: [])
+        guard let string = String(data: data, encoding: .utf8) else {
+            throw PhotoLibraryError.invalidResponse
+        }
+        return string
+    }
 
     private static func looksLikeImage(_ data: Data) -> Bool {
         let bytes = [UInt8](data.prefix(12))

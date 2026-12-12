@@ -295,6 +295,9 @@ struct PhotoCell: View {
             model.selectOnly(item)
             model.copyFilenames()
         }
+        Button("添加到相册…") {
+            model.prepareAddToAlbum(for: item)
+        }
         Divider()
         Button("删除照片…", role: .destructive) {
             model.selectOnly(item)
