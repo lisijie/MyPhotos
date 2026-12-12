@@ -1,5 +1,5 @@
 import SwiftUI
-import SynoPhotosCore
+import MyPhotosCore
 
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
@@ -56,7 +56,7 @@ struct SettingsView: View {
                 }
             }
             Section {
-                Text("Syno Photos 使用 macOS 原生 SwiftUI 构建，缩略图与元数据均来自你的群晖 NAS。")
+                Text("MyPhotos 使用 macOS 原生 SwiftUI 构建，缩略图与元数据均来自你的群晖 NAS。")
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
             }
@@ -121,7 +121,7 @@ struct SettingsView: View {
             AppLogo(size: 72)
                 .padding(.top, 14)
             VStack(spacing: 4) {
-                Text("Syno Photos")
+                Text("MyPhotos")
                     .font(.system(size: 20, weight: .bold, design: .rounded))
                 Text("版本 1.0.0")
                     .font(.system(size: 11))
@@ -144,7 +144,7 @@ struct SettingsView: View {
             Spacer()
             Button("打开缓存文件夹") {
                 let url = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
-                    .appendingPathComponent("SynoPhotos/Thumbnails", isDirectory: true)
+                    .appendingPathComponent("MyPhotos/Thumbnails", isDirectory: true)
                 if let url {
                     try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
                     NSWorkspace.shared.open(url)

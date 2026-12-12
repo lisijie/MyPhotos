@@ -1,5 +1,5 @@
 import XCTest
-@testable import SynoPhotosCore
+@testable import MyPhotosCore
 
 final class PhotoItemDecodingTests: XCTestCase {
     private let json = """

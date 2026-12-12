@@ -1,5 +1,5 @@
 import SwiftUI
-import SynoPhotosCore
+import MyPhotosCore
 
 struct InfoRow: View {
     let label: String

@@ -1,7 +1,7 @@
 import AppKit
 import Foundation
 import Observation
-import SynoPhotosCore
+import MyPhotosCore
 
 enum SessionState: Equatable {
     case loggedOut
@@ -109,14 +109,14 @@ final class AppModel {
 
     init() {
         let defaults = UserDefaults.standard
-        if let raw = defaults.string(forKey: "synophotos.groupMode"),
+        if let raw = defaults.string(forKey: "myphotos.groupMode"),
            let mode = GroupMode(rawValue: raw) {
             groupMode = mode
         }
-        if defaults.object(forKey: "synophotos.zoom") != nil {
-            zoom = min(1, max(0, defaults.double(forKey: "synophotos.zoom")))
+        if defaults.object(forKey: "myphotos.zoom") != nil {
+            zoom = min(1, max(0, defaults.double(forKey: "myphotos.zoom")))
         }
-        inspectorVisible = defaults.bool(forKey: "synophotos.inspectorVisible")
+        inspectorVisible = defaults.bool(forKey: "myphotos.inspectorVisible")
     }
 
     var selectedItems: [PhotoItem] {
@@ -995,17 +995,17 @@ final class AppModel {
 
     func setGroupMode(_ mode: GroupMode) {
         groupMode = mode
-        UserDefaults.standard.set(mode.rawValue, forKey: "synophotos.groupMode")
+        UserDefaults.standard.set(mode.rawValue, forKey: "myphotos.groupMode")
     }
 
     func setZoom(_ value: Double) {
         zoom = min(1, max(0, value))
-        UserDefaults.standard.set(zoom, forKey: "synophotos.zoom")
+        UserDefaults.standard.set(zoom, forKey: "myphotos.zoom")
     }
 
     func setInspectorVisible(_ visible: Bool) {
         inspectorVisible = visible
-        UserDefaults.standard.set(visible, forKey: "synophotos.inspectorVisible")
+        UserDefaults.standard.set(visible, forKey: "myphotos.inspectorVisible")
     }
 
     func toggleInspector() {

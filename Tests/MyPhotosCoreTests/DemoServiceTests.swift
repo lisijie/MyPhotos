@@ -1,5 +1,5 @@
 import XCTest
-@testable import SynoPhotosCore
+@testable import MyPhotosCore
 
 final class DemoServiceTests: XCTestCase {
     private func makeService() -> DemoService {

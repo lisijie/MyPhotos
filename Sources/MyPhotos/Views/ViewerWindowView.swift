@@ -1,7 +1,7 @@
 import AVKit
 import AppKit
 import SwiftUI
-import SynoPhotosCore
+import MyPhotosCore
 
 struct ViewerWindowView: View {
     @Environment(AppModel.self) private var model
@@ -428,7 +428,7 @@ struct SynologyVideoView: View {
 
         if let url = try? await service.videoURL(for: item) {
             let asset = AVURLAsset(url: url, options: [
-                "AVURLAssetHTTPHeaderFieldsKey": ["User-Agent": "SynoPhotos/1.0 (macOS)"]
+                "AVURLAssetHTTPHeaderFieldsKey": ["User-Agent": "MyPhotos/1.0 (macOS)"]
             ])
             let playerItem = AVPlayerItem(asset: asset)
             let newPlayer = AVPlayer(playerItem: playerItem)
@@ -453,7 +453,7 @@ struct SynologyVideoView: View {
             let data = try await service.originalData(for: item)
             let ext = item.fileExtension.isEmpty ? "mov" : item.fileExtension
             let file = FileManager.default.temporaryDirectory
-                .appendingPathComponent("SynoPhotos-\(item.id)-\(UUID().uuidString).\(ext)")
+                .appendingPathComponent("MyPhotos-\(item.id)-\(UUID().uuidString).\(ext)")
             try data.write(to: file, options: .atomic)
             localFile = file
             let newPlayer = AVPlayer(url: file)

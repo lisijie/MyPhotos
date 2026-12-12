@@ -1,14 +1,14 @@
 #!/bin/bash
-# Builds SynoPhotos and assembles a runnable .app bundle.
+# Builds MyPhotos and assembles a runnable .app bundle.
 # Usage: scripts/build_app.sh [debug|release]
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 CONFIG="${1:-debug}"
-APP_NAME="SynoPhotos"
+APP_NAME="MyPhotos"
 BUILD_DIR="$ROOT/.build"
 CACHE_DIR="$BUILD_DIR/cache"
-APP="$ROOT/build/SynoPhotos.app"
+APP="$ROOT/build/MyPhotos.app"
 
 mkdir -p "$CACHE_DIR/tmp"
 export TMPDIR="$CACHE_DIR/tmp"
@@ -35,7 +35,7 @@ if [ -d "$ROOT/Resources/App" ]; then
 fi
 
 # SwiftPM resource bundles (Bundle.module) must sit in Contents/Resources.
-for bundle in "$BIN_DIR"/*.bundle; do
+for bundle in "$BIN_DIR"/${APP_NAME}_*.bundle; do
   [ -e "$bundle" ] || continue
   cp -R "$bundle" "$APP/Contents/Resources/"
 done

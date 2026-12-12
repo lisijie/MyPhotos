@@ -1,6 +1,6 @@
 import AppKit
 import SwiftUI
-import SynoPhotosCore
+import MyPhotosCore
 
 struct PeopleGalleryView: View {
     @Environment(AppModel.self) private var model

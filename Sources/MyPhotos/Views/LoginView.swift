@@ -1,6 +1,6 @@
 import AppKit
 import SwiftUI
-import SynoPhotosCore
+import MyPhotosCore
 
 enum LoginArtwork {
     static let hero: NSImage? = {
@@ -82,7 +82,7 @@ struct LoginView: View {
             VStack(alignment: .leading, spacing: 18) {
                 AppLogo(size: 58)
                 VStack(alignment: .leading, spacing: 7) {
-                    Text("Syno Photos")
+                    Text("MyPhotos")
                         .font(.system(size: 34, weight: .bold, design: .rounded))
                         .foregroundStyle(.white)
                     Text("你的群晖照片，原生的 Mac 体验")

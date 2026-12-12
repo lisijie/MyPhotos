@@ -1,6 +1,6 @@
 import AppKit
 import SwiftUI
-import SynoPhotosCore
+import MyPhotosCore
 
 extension Color {
     init(hex: UInt32) {

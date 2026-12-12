@@ -4,7 +4,7 @@ import Security
 /// Passwords are kept in the login keychain; only non-secret connection
 /// settings live in UserDefaults.
 public enum CredentialStore {
-    private static let service = "com.synophotos.mac.password"
+    private static let service = "com.myphotos.mac.password"
 
     public static func save(password: String, account: String) {
         guard let data = password.data(using: .utf8) else { return }
@@ -67,7 +67,7 @@ public struct SavedAccount: Codable, Hashable, Sendable {
 
 public final class AccountStore: @unchecked Sendable {
     public static let shared = AccountStore()
-    private let defaultsKey = "synophotos.savedAccount.v1"
+    private let defaultsKey = "myphotos.savedAccount.v1"
     private let defaults = UserDefaults.standard
 
     public func load() -> SavedAccount? {

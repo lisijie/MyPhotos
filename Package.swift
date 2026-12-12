@@ -2,29 +2,29 @@
 import PackageDescription
 
 let package = Package(
-    name: "SynoPhotos",
+    name: "MyPhotos",
     platforms: [.macOS(.v14)],
     products: [
-        .executable(name: "SynoPhotos", targets: ["SynoPhotos"]),
-        .library(name: "SynoPhotosCore", targets: ["SynoPhotosCore"]),
+        .executable(name: "MyPhotos", targets: ["MyPhotos"]),
+        .library(name: "MyPhotosCore", targets: ["MyPhotosCore"]),
     ],
     targets: [
         .target(
-            name: "SynoPhotosCore",
-            path: "Sources/SynoPhotosCore",
+            name: "MyPhotosCore",
+            path: "Sources/MyPhotosCore",
             resources: [.copy("Resources/DemoPhotos")],
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
         .executableTarget(
-            name: "SynoPhotos",
-            dependencies: ["SynoPhotosCore"],
-            path: "Sources/SynoPhotos",
+            name: "MyPhotos",
+            dependencies: ["MyPhotosCore"],
+            path: "Sources/MyPhotos",
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
         .testTarget(
-            name: "SynoPhotosCoreTests",
-            dependencies: ["SynoPhotosCore"],
-            path: "Tests/SynoPhotosCoreTests",
+            name: "MyPhotosCoreTests",
+            dependencies: ["MyPhotosCore"],
+            path: "Tests/MyPhotosCoreTests",
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
     ]

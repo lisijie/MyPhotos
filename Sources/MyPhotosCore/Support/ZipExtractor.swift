@@ -27,7 +27,7 @@ public enum ZipExtractor {
     public static func extractLargestFile(from data: Data) throws -> Data {
         let fileManager = FileManager.default
         let work = fileManager.temporaryDirectory
-            .appendingPathComponent("SynoPhotosUnzip-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("MyPhotosUnzip-\(UUID().uuidString)", isDirectory: true)
         try fileManager.createDirectory(at: work, withIntermediateDirectories: true)
         defer { try? fileManager.removeItem(at: work) }
 

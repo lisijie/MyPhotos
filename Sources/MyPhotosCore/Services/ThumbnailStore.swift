@@ -22,7 +22,7 @@ public final class ThumbnailStore {
         let sanitizedNamespace = namespace
             .replacingOccurrences(of: "/", with: "_")
             .replacingOccurrences(of: ":", with: "_")
-        diskRoot = base.appendingPathComponent("SynoPhotos/Thumbnails", isDirectory: true)
+        diskRoot = base.appendingPathComponent("MyPhotos/Thumbnails", isDirectory: true)
             .appendingPathComponent(sanitizedNamespace, isDirectory: true)
         try? FileManager.default.createDirectory(at: diskRoot, withIntermediateDirectories: true)
     }

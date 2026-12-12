@@ -5,15 +5,15 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>zh_CN</string>
 	<key>CFBundleExecutable</key>
-	<string>SynoPhotos</string>
+	<string>MyPhotos</string>
 	<key>CFBundleIdentifier</key>
-	<string>com.synophotos.mac</string>
+	<string>com.myphotos.mac</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>Syno Photos</string>
+	<string>MyPhotos</string>
 	<key>CFBundleDisplayName</key>
-	<string>Syno Photos</string>
+	<string>MyPhotos</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -31,7 +31,7 @@
 	<key>NSQuitAlwaysKeepsWindows</key>
 	<false/>
 	<key>NSHumanReadableCopyright</key>
-	<string>Syno Photos — 群晖照片原生客户端</string>
+	<string>MyPhotos — 群晖照片原生客户端</string>
 	<key>CFBundleIconFile</key>
 	<string>AppIcon</string>
 	<key>NSAppTransportSecurity</key>

@@ -645,7 +645,7 @@ public actor SynologyService: PhotoLibraryService {
         if let synoToken {
             request.setValue(synoToken, forHTTPHeaderField: "X-Syno-Token")
         }
-        request.setValue("SynoPhotos/1.0 (macOS)", forHTTPHeaderField: "User-Agent")
+        request.setValue("MyPhotos/1.0 (macOS)", forHTTPHeaderField: "User-Agent")
         request.setValue("*/*", forHTTPHeaderField: "Accept")
     }
 

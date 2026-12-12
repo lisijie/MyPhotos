@@ -1,6 +1,6 @@
 import AppKit
 import SwiftUI
-import SynoPhotosCore
+import MyPhotosCore
 
 struct RootView: View {
     @Environment(AppModel.self) private var model

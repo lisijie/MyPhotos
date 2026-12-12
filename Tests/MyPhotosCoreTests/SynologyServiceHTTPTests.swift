@@ -1,5 +1,5 @@
 import XCTest
-@testable import SynoPhotosCore
+@testable import MyPhotosCore
 
 /// Minimal URLProtocol that lets the tests exercise the real HTTP layer of
 /// `SynologyService` without a NAS.

@@ -1,13 +1,13 @@
-# Syno Photos
+# MyPhotos
 
-<p align="center"><img src="docs/icon.png" width="120" alt="Syno Photos icon" /></p>
+<p align="center"><img src="docs/icon.png" width="120" alt="MyPhotos icon" /></p>
 
 <p align="center"><b>为群晖 Synology Photos 打造的原生 macOS 客户端</b><br/>
 SwiftUI · 界面参考 macOS 照片 App · 支持个人空间与共享空间</p>
 
 <p align="center"><img src="docs/screenshots/timeline.png" alt="时间线" /></p>
 
-Syno Photos 是一个非官方的群晖 NAS 照片客户端。它直接连接 DSM 上的
+MyPhotos 是一个非官方的群晖 NAS 照片客户端。它直接连接 DSM 上的
 Synology Photos Web API，在 Mac 上提供接近系统「照片」App 的浏览、查看与
 导出体验，同时内置一个完全离线的演示图库，方便在没有 NAS 时体验界面。
 
@@ -106,14 +106,14 @@ Synology Photos Web API，在 Mac 上提供接近系统「照片」App 的浏览
 # 或构建 release
 ./scripts/build_app.sh release
 
-# 生成可分发包 dist/SynoPhotos-1.0.0.zip
+# 生成可分发包 dist/MyPhotos-1.0.0.zip
 ./scripts/package.sh
 
 # 运行
-open build/SynoPhotos.app
+open build/MyPhotos.app
 ```
 
-也可以直接用 Xcode 打开 `Package.swift`，选择 `SynoPhotos` scheme 运行。
+也可以直接用 Xcode 打开 `Package.swift`，选择 `MyPhotos` scheme 运行。
 应用资源包由 SwiftPM 生成，`scripts/build_app.sh` 会把它和 Info.plist、图标一起
 组装成可运行的 `.app`。
 
@@ -169,7 +169,7 @@ swift scripts/make_icon.swift
 
 ## 测试
 
-`Tests/SynoPhotosCoreTests` 包含 36 个 XCTest，覆盖：
+`Tests/MyPhotosCoreTests` 包含 36 个 XCTest，覆盖：
 
 - `PhotoItem` / 相簿 / 文件夹 / 人物 / EXIF / GPS 的容错 JSON 解码；
 - 按年、月、日分组及中文标题；
@@ -201,7 +201,7 @@ swift scripts/make_icon.swift
 
 ```
 Sources/
-  SynoPhotosCore/                 # 可测试的核心模块
+  MyPhotosCore/                 # 可测试的核心模块
     API/SynologyService.swift     # 登录、入口探测、浏览/搜索/缩略图/下载
     API/SynologyError.swift
     Models/PhotoItem.swift        # 容错解码的 API 模型
@@ -212,14 +212,14 @@ Sources/
     Demo/                         # 演示图库、内置照片、程序化插画
     Auth/CredentialStore.swift    # 钥匙串 + 账号设置
     Support/Grouping.swift        # 日期分组、格式化
-  SynoPhotos/                     # SwiftUI 应用
+  MyPhotos/                     # SwiftUI 应用
     App/                          # @main、主窗口、菜单命令
     State/AppModel.swift          # 会话、导航、选择、收藏、导出
     Views/                        # 登录、侧边栏、网格、查看器、信息、设置
     Components/                   # 主题、缩略图、元数据、搜索框
 Resources/
   Info.plist, AppIcon.icns
-Tests/SynoPhotosCoreTests/        # 36 个单元/HTTP 测试
+Tests/MyPhotosCoreTests/        # 36 个单元/HTTP 测试
 scripts/
   build_app.sh                    # 构建并组装 .app
   make_icon.swift                 # 生成 AppIcon.icns

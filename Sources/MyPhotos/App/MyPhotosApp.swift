@@ -1,13 +1,13 @@
 import SwiftUI
-import SynoPhotosCore
+import MyPhotosCore
 
 @main
-struct SynoPhotosApp: App {
+struct MyPhotosApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var model = AppModel()
 
     var body: some Scene {
-        Window("Syno Photos", id: "main") {
+        Window("MyPhotos", id: "main") {
             RootView()
                 .environment(model)
         }

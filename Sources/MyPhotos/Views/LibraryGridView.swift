@@ -1,6 +1,6 @@
 import AppKit
 import SwiftUI
-import SynoPhotosCore
+import MyPhotosCore
 
 struct LibraryGridView: View {
     @Environment(AppModel.self) private var model
