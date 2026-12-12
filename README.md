@@ -109,9 +109,15 @@ Synology Photos Web API，在 Mac 上提供接近系统「照片」App 的浏览
 # 生成可分发包 dist/MyPhotos-1.0.0.zip
 ./scripts/package.sh
 
-# 运行
+# 构建并安装到 /Applications（推荐）
+./scripts/install.sh
+
+# 仅运行构建产物
 open build/MyPhotos.app
 ```
+
+> 如果通过 Launchpad/Dock 启动，请先执行 `./scripts/install.sh` 覆盖
+> `/Applications/MyPhotos.app`，否则可能仍在运行旧版本。
 
 也可以直接用 Xcode 打开 `Package.swift`，选择 `MyPhotos` scheme 运行。
 应用资源包由 SwiftPM 生成，`scripts/build_app.sh` 会把它和 Info.plist、图标一起
