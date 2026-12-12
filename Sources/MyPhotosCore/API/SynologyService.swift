@@ -335,8 +335,10 @@ public actor SynologyService: PhotoLibraryService {
         if let parentID {
             payload = try await apiData(
                 api: api, method: "list",
+                // Photos 1.9.x rejects sort_by=name on folder children with
+                // error 120; the API returns them in a stable order already.
                 params: ["version": "2", "offset": "0", "limit": "500",
-                         "id": String(parentID), "sort_by": "name", "sort_direction": "asc"]
+                         "id": String(parentID)]
             )
         } else {
             do {

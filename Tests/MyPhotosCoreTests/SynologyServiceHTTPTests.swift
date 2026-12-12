@@ -469,6 +469,7 @@ final class SynologyServiceHTTPTests: XCTestCase {
     func testFoldersUseVersionTwoAndSupportChildren() async throws {
         var folderVersions: [String] = []
         var folderMethods: [String] = []
+        var folderSortBy: [String?] = []
         MockURLProtocol.handler = { request in
             let params = MockURLProtocol.queryItems(request)
             if request.url?.path.hasSuffix("/auth.cgi") == true {
@@ -477,6 +478,7 @@ final class SynologyServiceHTTPTests: XCTestCase {
             if params["api"] == "SYNO.FotoTeam.Browse.Folder" {
                 folderVersions.append(params["version"] ?? "")
                 folderMethods.append(params["method"] ?? "")
+                folderSortBy.append(params["sort_by"])
                 let list: [[String: Any]] = params["method"] == "list_parents"
                     ? [["id": 1542, "name": "/2016年", "parent": 1]]
                     : [["id": 1543, "name": "/2016年/01 月", "parent": 1542]]
@@ -495,6 +497,7 @@ final class SynologyServiceHTTPTests: XCTestCase {
         XCTAssertEqual(children.first?.parentID, 1542)
         XCTAssertEqual(folderVersions, ["2", "2"])
         XCTAssertEqual(folderMethods, ["list_parents", "list"])
+        XCTAssertEqual(folderSortBy, [nil, nil])
     }
 
     func testFavorites() async throws {
