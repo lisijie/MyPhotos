@@ -65,6 +65,7 @@ struct RootView: View {
 
 struct MainLibraryView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.colorScheme) private var colorScheme
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
     @State private var visibilityBeforeViewer: NavigationSplitViewVisibility?
 
@@ -254,7 +255,7 @@ struct MainLibraryView: View {
         }
         .overlay(alignment: .top) {
             Rectangle()
-                .fill(Color(nsColor: .separatorColor))
+                .fill(Color.black.opacity(colorScheme == .dark ? 0.78 : 0.12))
                 .frame(height: 1)
                 .allowsHitTesting(false)
         }
