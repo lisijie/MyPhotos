@@ -47,15 +47,8 @@ struct LibraryGridView: View {
                         scrollProxy.scrollTo("top", anchor: .top)
                     }
                 }
-
-                if !model.selection.isEmpty {
-                    SelectionBar()
-                        .padding(.bottom, 18)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                }
             }
             .background(AppTheme.windowBackground)
-            .animation(.easeOut(duration: 0.18), value: model.selection.isEmpty)
             .animation(.easeOut(duration: 0.18), value: model.zoom)
         }
     }
@@ -183,54 +176,6 @@ struct LibraryGridView: View {
         case .favorites: return "在照片上点击心形按钮即可收藏。"
         default: return nil
         }
-    }
-}
-
-struct SelectionBar: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        HStack(spacing: 14) {
-            Text("已选择 \(model.selection.count) 项")
-                .font(.system(size: 12, weight: .medium))
-                .padding(.leading, 4)
-            Divider().frame(height: 16)
-            Button {
-                model.favoriteSelected()
-            } label: {
-                Label("收藏", systemImage: "heart")
-            }
-            .buttonStyle(.borderless)
-            .disabled(!model.favoritesAvailable)
-            Button {
-                model.exportSelected()
-            } label: {
-                Label("导出", systemImage: "arrow.down.to.line")
-            }
-            .buttonStyle(.borderless)
-            Button {
-                model.inspectSelection()
-            } label: {
-                Label("信息", systemImage: "info.circle")
-            }
-            .buttonStyle(.borderless)
-            Divider().frame(height: 16)
-            Button {
-                model.clearSelection()
-            } label: {
-                Image(systemName: "xmark")
-            }
-            .buttonStyle(.borderless)
-            .help("取消选择")
-            .padding(.trailing, 2)
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
-        .background(.regularMaterial, in: Capsule())
-        .overlay(
-            Capsule().strokeBorder(.white.opacity(0.14), lineWidth: 0.5)
-        )
-        .shadow(color: .black.opacity(0.18), radius: 14, y: 5)
     }
 }
 

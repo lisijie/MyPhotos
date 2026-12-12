@@ -135,6 +135,14 @@ struct MainLibraryView: View {
                 )
 
                 Button {
+                    model.exportSelected()
+                } label: {
+                    Image(systemName: "square.and.arrow.down")
+                }
+                .disabled(model.selection.isEmpty && model.viewerItem == nil)
+                .help("导出所选 (⇧⌘E)")
+
+                Button {
                     model.toggleInspector()
                 } label: {
                     Image(systemName: "info.circle")
