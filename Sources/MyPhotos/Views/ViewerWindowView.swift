@@ -9,7 +9,7 @@ struct ViewerWindowView: View {
 
     var body: some View {
         ZStack {
-            Color.black.ignoresSafeArea()
+            AppTheme.windowBackground.ignoresSafeArea()
 
             if let item = model.viewerItem {
                 ViewerStage(item: item)
@@ -40,7 +40,7 @@ struct ViewerWindowView: View {
                             ViewerInfoPanel(item: item)
                         }
                         .frame(width: 312)
-                        .background(Color.black.opacity(0.78))
+                        .background(AppTheme.windowBackground.opacity(0.96))
                     }
                     .transition(.move(edge: .trailing).combined(with: .opacity))
                     .zIndex(2)
@@ -75,7 +75,7 @@ struct ViewerWindowView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color.black)
+        .background(AppTheme.windowBackground)
         .environment(\.colorScheme, .dark)
         .background(
             KeyDownMonitor { event in
@@ -167,7 +167,8 @@ struct ViewerWindowView: View {
         .padding(.bottom, 26)
         .background(
             LinearGradient(
-                colors: [.black.opacity(0.78), .black.opacity(0.35), .clear],
+                colors: [AppTheme.windowBackground.opacity(0.92),
+                         AppTheme.windowBackground.opacity(0.55), .clear],
                 startPoint: .top,
                 endPoint: .bottom
             )
@@ -599,7 +600,9 @@ struct ViewerFilmstrip: View {
             }
             .scrollIndicators(.hidden)
             .background(
-                LinearGradient(colors: [.clear, .black.opacity(0.65), .black.opacity(0.9)],
+                LinearGradient(colors: [.clear,
+                                        AppTheme.windowBackground.opacity(0.72),
+                                        AppTheme.windowBackground],
                                startPoint: .top, endPoint: .bottom)
             )
             .onAppear {
