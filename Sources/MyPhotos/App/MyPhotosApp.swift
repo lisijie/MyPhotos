@@ -18,14 +18,6 @@ struct MyPhotosApp: App {
             AppCommands(model: model)
         }
 
-        Window("查看器", id: "viewer") {
-            ViewerWindowView()
-                .environment(model)
-        }
-        .defaultSize(width: 1280, height: 880)
-        .windowStyle(.hiddenTitleBar)
-        .windowResizability(.contentMinSize)
-
         Settings {
             SettingsView()
                 .environment(model)

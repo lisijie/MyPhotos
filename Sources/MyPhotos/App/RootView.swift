@@ -48,16 +48,20 @@ struct RootView: View {
 
 struct MainLibraryView: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.openWindow) private var openWindow
+    @State private var columnVisibility: NavigationSplitViewVisibility = .all
+    @State private var visibilityBeforeViewer: NavigationSplitViewVisibility?
 
     var body: some View {
         @Bindable var model = model
 
-        NavigationSplitView {
+        NavigationSplitView(columnVisibility: $columnVisibility) {
             SidebarView()
         } detail: {
             ZStack {
-                if model.showPeopleGallery {
+                if model.isViewerOpen {
+                    ViewerWindowView()
+                        .transition(.opacity)
+                } else if model.showPeopleGallery {
                     PeopleGalleryView()
                 } else {
                     LibraryGridView()
@@ -68,7 +72,7 @@ struct MainLibraryView: View {
         }
         .navigationSplitViewStyle(.balanced)
         .inspector(isPresented: Binding(
-            get: { model.inspectorVisible },
+            get: { model.inspectorVisible && !model.isViewerOpen },
             set: { model.setInspectorVisible($0) }
         )) {
             InspectorView()
@@ -188,9 +192,43 @@ struct MainLibraryView: View {
                 .help("更多")
             }
         }
-        .onChange(of: model.viewerRequestToken) { _, _ in
-            guard model.viewer != nil else { return }
-            openWindow(id: "viewer")
+        .toolbar(model.isViewerOpen ? .hidden : .visible, for: .windowToolbar)
+        .onChange(of: model.isViewerOpen) { _, isOpen in
+            updateSidebarVisibilityForViewer(isOpen: isOpen, enteringFullScreen: false)
         }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEnterFullScreenNotification)) { note in
+            guard let window = note.object as? NSWindow,
+                  window == NSApp.mainWindow,
+                  model.isViewerOpen else { return }
+            hideSidebarForFullScreenViewer()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didExitFullScreenNotification)) { note in
+            guard let window = note.object as? NSWindow,
+                  window == NSApp.mainWindow,
+                  model.isViewerOpen else { return }
+            restoreSidebarAfterFullScreen()
+        }
+    }
+
+    private func updateSidebarVisibilityForViewer(isOpen: Bool, enteringFullScreen: Bool) {
+        if isOpen {
+            let fullScreen = enteringFullScreen ||
+                (NSApp.keyWindow?.styleMask.contains(.fullScreen) ?? false)
+            if fullScreen { hideSidebarForFullScreenViewer() }
+        } else {
+            restoreSidebarAfterFullScreen()
+        }
+    }
+
+    private func hideSidebarForFullScreenViewer() {
+        guard columnVisibility != .detailOnly else { return }
+        visibilityBeforeViewer = columnVisibility
+        columnVisibility = .detailOnly
+    }
+
+    private func restoreSidebarAfterFullScreen() {
+        guard let previous = visibilityBeforeViewer else { return }
+        columnVisibility = previous
+        visibilityBeforeViewer = nil
     }
 }

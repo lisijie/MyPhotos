@@ -5,7 +5,6 @@ import MyPhotosCore
 
 struct ViewerWindowView: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.dismiss) private var dismiss
     @State private var showFilmstrip = true
 
     var body: some View {
@@ -75,7 +74,7 @@ struct ViewerWindowView: View {
                 }
             }
         }
-        .frame(minWidth: 860, minHeight: 600)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.black)
         .preferredColorScheme(.dark)
         .background(
@@ -107,12 +106,6 @@ struct ViewerWindowView: View {
             .frame(width: 0, height: 0)
         )
         .onExitCommand { close() }
-        .onAppear {
-            guard model.viewer == nil else { return }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                if model.viewer == nil { dismiss() }
-            }
-        }
         .onDisappear {
             if model.viewer != nil {
                 model.closeViewer()
@@ -122,7 +115,6 @@ struct ViewerWindowView: View {
 
     private func close() {
         model.closeViewer()
-        dismiss()
     }
 
     private func viewerTopBar(item: PhotoItem) -> some View {
