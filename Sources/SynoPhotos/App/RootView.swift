@@ -4,6 +4,7 @@ import SynoPhotosCore
 
 struct RootView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         ZStack {
@@ -39,6 +40,7 @@ struct RootView: View {
             Text(model.errorMessage ?? "")
         }
         .task {
+            WindowCoordinator.shared.openWindow = openWindow
             model.bootstrap()
         }
     }

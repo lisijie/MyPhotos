@@ -3,10 +3,11 @@ import SynoPhotosCore
 
 @main
 struct SynoPhotosApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var model = AppModel()
 
     var body: some Scene {
-        WindowGroup {
+        Window("Syno Photos", id: "main") {
             RootView()
                 .environment(model)
         }
