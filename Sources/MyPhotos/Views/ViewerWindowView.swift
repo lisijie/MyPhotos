@@ -365,8 +365,8 @@ struct SynologyVideoView: View {
         ZStack {
             Color.black
             if let player {
-                VideoPlayer(player: player)
-                    .ignoresSafeArea()
+                AVPlayerSurface(player: player)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let poster {
                 Image(nsImage: poster)
                     .resizable()
@@ -697,6 +697,32 @@ struct KeyDownMonitor: NSViewRepresentable {
                 NSEvent.removeMonitor(monitor)
                 self.monitor = nil
             }
+        }
+    }
+}
+
+
+// MARK: - AppKit video surface
+
+/// AVKit's SwiftUI `VideoPlayer` intermittently crashes during Swift runtime
+/// metadata initialization on this toolchain. Host AVPlayerView directly from
+/// AppKit instead.
+private struct AVPlayerSurface: NSViewRepresentable {
+    let player: AVPlayer
+
+    func makeNSView(context: Context) -> AVPlayerView {
+        let view = AVPlayerView()
+        view.controlsStyle = .floating
+        view.videoGravity = .resizeAspect
+        view.showsFullScreenToggleButton = true
+        view.allowsPictureInPicturePlayback = false
+        view.player = player
+        return view
+    }
+
+    func updateNSView(_ nsView: AVPlayerView, context: Context) {
+        if nsView.player !== player {
+            nsView.player = player
         }
     }
 }
