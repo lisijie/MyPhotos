@@ -59,6 +59,7 @@ struct ViewerWindowView: View {
                         }
                     }
                     .padding(.horizontal, 16)
+                    .padding(.trailing, model.viewerInfoVisible ? 312 : 0)
                     .zIndex(2)
                 }
             } else {
@@ -238,7 +239,6 @@ struct ViewerPhotoView: View {
     @Environment(AppModel.self) private var model
     @State private var image: NSImage?
     @State private var isLoading = true
-    @State private var isOriginal = false
     @State private var scale: CGFloat = 1
     @State private var lastScale: CGFloat = 1
     @State private var offset: CGSize = .zero
@@ -344,7 +344,6 @@ struct ViewerPhotoView: View {
         isLoading = true
         if let original = await store.originalImage(for: item) {
             image = original
-            isOriginal = true
         }
         isLoading = false
     }
@@ -358,6 +357,9 @@ struct SynologyVideoView: View {
     @State private var player: AVPlayer?
     @State private var errorMessage: String?
     @State private var poster: NSImage?
+    @State private var isPreparing = true
+    @State private var statusMessage = "正在准备视频…"
+    @State private var localFile: URL?
 
     var body: some View {
         ZStack {
@@ -369,51 +371,98 @@ struct SynologyVideoView: View {
                 Image(nsImage: poster)
                     .resizable()
                     .aspectRatio(contentMode: .fit)
-                    .overlay {
-                        VStack(spacing: 10) {
-                            if let errorMessage {
-                                Image(systemName: "exclamationmark.triangle")
-                                    .font(.system(size: 26, weight: .thin))
-                                Text(errorMessage)
-                                    .font(.system(size: 12))
-                                    .multilineTextAlignment(.center)
-                                    .frame(maxWidth: 380)
-                            } else {
-                                ProgressView().controlSize(.large)
-                                Text("正在准备视频…")
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                        .foregroundStyle(.white.opacity(0.8))
-                        .padding(20)
-                        .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 10))
+            }
+
+            if let errorMessage {
+                VStack(spacing: 10) {
+                    Image(systemName: "exclamationmark.triangle")
+                        .font(.system(size: 26, weight: .thin))
+                    Text(errorMessage)
+                        .font(.system(size: 12))
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 420)
+                    Button("下载原片到…") {
+                        model.exportSelected()
                     }
-            } else {
-                ProgressView().controlSize(.large).tint(.white)
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+                .foregroundStyle(.white.opacity(0.85))
+                .padding(22)
+                .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 12))
+            } else if isPreparing {
+                VStack(spacing: 10) {
+                    ProgressView().controlSize(.large)
+                    Text(statusMessage)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.white.opacity(0.7))
+                }
+                .padding(20)
+                .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 12))
             }
         }
         .task(id: item.stableKey) {
-            poster = await model.store?.image(for: item, size: .large)
-            guard let service = model.service else { return }
-            do {
-                guard let url = try await service.videoURL(for: item) else {
-                    errorMessage = "此视频无法在线播放，可使用“导出”保存原片。"
-                    return
-                }
-                let asset = AVURLAsset(url: url, options: [
-                    "AVURLAssetHTTPHeaderFieldsKey": ["User-Agent": "SynoPhotos/1.0 (macOS)"]
-                ])
-                let item = AVPlayerItem(asset: asset)
-                let player = AVPlayer(playerItem: item)
-                self.player = player
-                player.play()
-            } catch {
-                errorMessage = error.localizedDescription
-            }
+            await prepareVideo()
         }
         .onDisappear {
             player?.pause()
+            if let localFile {
+                try? FileManager.default.removeItem(at: localFile)
+            }
+        }
+    }
+
+    private func prepareVideo() async {
+        player?.pause()
+        player = nil
+        errorMessage = nil
+        isPreparing = true
+        statusMessage = "正在准备视频…"
+        poster = await model.store?.image(for: item, size: .large)
+
+        guard let service = model.service else {
+            errorMessage = "尚未连接 NAS。"
+            isPreparing = false
+            return
+        }
+
+        if let url = try? await service.videoURL(for: item) {
+            let asset = AVURLAsset(url: url, options: [
+                "AVURLAssetHTTPHeaderFieldsKey": ["User-Agent": "SynoPhotos/1.0 (macOS)"]
+            ])
+            let playerItem = AVPlayerItem(asset: asset)
+            let newPlayer = AVPlayer(playerItem: playerItem)
+            player = newPlayer
+            newPlayer.play()
+
+            for _ in 0..<40 {
+                if playerItem.status == .readyToPlay {
+                    isPreparing = false
+                    return
+                }
+                if playerItem.status == .failed { break }
+                try? await Task.sleep(nanoseconds: 500_000_000)
+                if Task.isCancelled { return }
+            }
+            newPlayer.pause()
+            player = nil
+        }
+
+        statusMessage = "正在下载视频…"
+        do {
+            let data = try await service.originalData(for: item)
+            let ext = item.fileExtension.isEmpty ? "mov" : item.fileExtension
+            let file = FileManager.default.temporaryDirectory
+                .appendingPathComponent("SynoPhotos-\(item.id)-\(UUID().uuidString).\(ext)")
+            try data.write(to: file, options: .atomic)
+            localFile = file
+            let newPlayer = AVPlayer(url: file)
+            player = newPlayer
+            newPlayer.play()
+            isPreparing = false
+        } catch {
+            errorMessage = "无法播放此视频：\(error.localizedDescription)"
+            isPreparing = false
         }
     }
 }

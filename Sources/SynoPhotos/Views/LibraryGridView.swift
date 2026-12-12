@@ -4,7 +4,6 @@ import SynoPhotosCore
 
 struct LibraryGridView: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.openWindow) private var openWindow
 
     private let gridPadding: CGFloat = 18
 
@@ -182,7 +181,7 @@ struct LibraryGridView: View {
     }
 
     private var emptySubtitle: String? {
-        if model.isSearchActive { return "试试其他关键词，或按名称、地点、相機型号搜索。" }
+        if model.isSearchActive { return "试试其他关键词，或按名称、地点、相机型号搜索。" }
         switch model.selectionID {
         case .favorites: return "在照片上点击心形按钮即可收藏。"
         case .sharedSpace: return "如果 NAS 尚未启用共享空间，这里会保持为空。"
@@ -242,7 +241,6 @@ struct PhotoCell: View {
     let item: PhotoItem
     let side: CGFloat
     @Environment(AppModel.self) private var model
-    @Environment(\.openWindow) private var openWindow
 
     @State private var hovered = false
 
@@ -252,6 +250,8 @@ struct PhotoCell: View {
     var body: some View {
         ZStack {
             RemoteThumbnail(item: item, size: .medium, contentMode: .fill)
+                .frame(width: side, height: side)
+                .clipped()
 
             if hovered || selected {
                 LinearGradient(
@@ -267,28 +267,6 @@ struct PhotoCell: View {
                     .fill(Color.accentColor.opacity(0.10))
                     .allowsHitTesting(false)
             }
-
-            VStack {
-                HStack(alignment: .top) {
-                    selectionCircle
-                    Spacer()
-                    if favorite || hovered {
-                        favoriteButton
-                    }
-                }
-                Spacer()
-                HStack(alignment: .bottom) {
-                    if item.isLivePhoto {
-                        badge("实况", systemImage: "livephoto")
-                    }
-                    Spacer()
-                    if item.isVideo {
-                        badge(DisplayFormat.duration(item.duration) ?? "视频",
-                              systemImage: "video.fill")
-                    }
-                }
-            }
-            .padding(7)
         }
         .frame(width: side, height: side)
         .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
@@ -297,6 +275,27 @@ struct PhotoCell: View {
                 .strokeBorder(selected ? Color.accentColor : Color.white.opacity(hovered ? 0.20 : 0.06),
                               lineWidth: selected ? 3 : 1)
         )
+        .overlay(alignment: .topLeading) {
+            if selected || hovered {
+                selectionCircle.padding(7)
+            }
+        }
+        .overlay(alignment: .topTrailing) {
+            if favorite || hovered {
+                favoriteButton.padding(7)
+            }
+        }
+        .overlay(alignment: .bottomLeading) {
+            if item.isLivePhoto {
+                badge("实况", systemImage: "livephoto").padding(7)
+            }
+        }
+        .overlay(alignment: .bottomTrailing) {
+            if item.isVideo {
+                badge(DisplayFormat.duration(item.duration) ?? "视频", systemImage: "video.fill")
+                    .padding(7)
+            }
+        }
         .shadow(color: .black.opacity(hovered ? 0.20 : 0.06),
                 radius: hovered ? 8 : 2, y: hovered ? 3 : 1)
         .scaleEffect(hovered && !selected ? 1.008 : 1)

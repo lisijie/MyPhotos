@@ -19,10 +19,12 @@ struct SettingsView: View {
     }
 
     private var generalTab: some View {
-        @Bindable var model = model
-        return Form {
+        Form {
             Section("浏览") {
-                Picker("分组方式", selection: $model.groupMode) {
+                Picker("分组方式", selection: Binding(
+                    get: { model.groupMode },
+                    set: { model.setGroupMode($0) }
+                )) {
                     ForEach(GroupMode.allCases) { mode in
                         Text(mode.title).tag(mode)
                     }
@@ -31,14 +33,17 @@ struct SettingsView: View {
 
                 HStack {
                     Text("缩略图大小")
-                    Slider(value: $model.zoom, in: 0...1)
+                    Slider(value: Binding(get: { model.zoom }, set: { model.setZoom($0) }), in: 0...1)
                         .frame(maxWidth: 220)
                     Image(systemName: "photo")
                         .font(.system(size: 14))
                         .foregroundStyle(.secondary)
                 }
 
-                Toggle("启动时显示信息面板", isOn: $model.inspectorVisible)
+                Toggle("启动时显示信息面板", isOn: Binding(
+                    get: { model.inspectorVisible },
+                    set: { model.setInspectorVisible($0) }
+                ))
             }
             Section("缓存") {
                 LabeledContent("缩略图缓存") {

@@ -123,7 +123,6 @@ public final class DemoLibrary: @unchecked Sendable {
                 let isLandscape = itemIndex % 5 != 2
                 let width = isLandscape ? (isVideo ? 3840 : 4032) : (isVideo ? 2160 : 3024)
                 let height = isLandscape ? (isVideo ? 2160 : 3024) : (isVideo ? 3840 : 4032)
-                let seed = UInt64(90_000 + itemIndex * 7919)
                 let thumbCacheKey = "\(id)_\(Int(takenAt.timeIntervalSince1970))"
 
                 let resolution = PhotoResolution(width: width, height: height)
@@ -218,7 +217,6 @@ public final class DemoLibrary: @unchecked Sendable {
         ]
         var albumList: [PhotoAlbum] = []
         var membership: [Int: [Int]] = [:]
-        var albumCoverMap: [Int: PhotoItem] = [:]
         for (index, spec) in albumSpecs.enumerated() {
             let albumID = 500 + index
             let selected = pickItems(spec.1)
@@ -235,7 +233,6 @@ public final class DemoLibrary: @unchecked Sendable {
                 cover: selected.first
             ))
             membership[albumID] = selected.map(\.id)
-            albumCoverMap[albumID] = selected.first
         }
         self.albums = albumList
         self.albumsByID = Dictionary(uniqueKeysWithValues: albumList.map { ($0.id, $0) })

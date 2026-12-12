@@ -182,7 +182,7 @@ public enum DemoArtwork {
             drawReflection(sunX: sunX, horizon: horizon)
             drawWaterRipples(horizon: horizon, count: 90)
             // Distant headland.
-            var path = CGMutablePath()
+            let path = CGMutablePath()
             path.move(to: CGPoint(x: 0, y: horizon))
             path.addCurve(to: CGPoint(x: w * 0.32, y: horizon),
                           control1: CGPoint(x: w * 0.08, y: horizon + h * 0.02),
@@ -205,7 +205,7 @@ public enum DemoArtwork {
             for layer in 0..<4 {
                 let base = h * (0.10 + CGFloat(layer) * 0.075)
                 let amp = h * (0.045 + rng.unit() * 0.045)
-                var path = CGMutablePath()
+                let path = CGMutablePath()
                 path.move(to: CGPoint(x: 0, y: 0))
                 path.addLine(to: CGPoint(x: 0, y: base))
                 var x: CGFloat = 0
@@ -247,7 +247,7 @@ public enum DemoArtwork {
                 let width = w * (0.004 + rng.unit() * 0.012)
                 let top = h * (0.45 + rng.unit() * 0.45)
                 let lean = (rng.unit() - 0.5) * w * 0.05
-                var path = CGMutablePath()
+                let path = CGMutablePath()
                 path.move(to: CGPoint(x: x - width / 2, y: 0))
                 path.addLine(to: CGPoint(x: x + width / 2, y: 0))
                 path.addLine(to: CGPoint(x: x + lean + width / 3, y: top))
@@ -263,7 +263,7 @@ public enum DemoArtwork {
             context.setBlendMode(.screen)
             for _ in 0..<4 {
                 let x = w * rng.unit()
-                var path = CGMutablePath()
+                let path = CGMutablePath()
                 path.move(to: CGPoint(x: x, y: h))
                 path.addLine(to: CGPoint(x: x + w * 0.12, y: h))
                 path.addLine(to: CGPoint(x: x + w * 0.25, y: 0))
@@ -354,7 +354,7 @@ public enum DemoArtwork {
             for ribbon in 0..<4 {
                 let baseY = h * (0.52 + CGFloat(ribbon) * 0.075)
                 for strand in 0..<4 {
-                    var path = CGMutablePath()
+                    let path = CGMutablePath()
                     path.move(to: CGPoint(x: -w * 0.1, y: baseY))
                     var x: CGFloat = -w * 0.1
                     while x <= w * 1.1 {
@@ -438,7 +438,7 @@ public enum DemoArtwork {
                     context.translateBy(x: center.x, y: center.y)
                     context.rotate(by: angle)
                     let rect = CGRect(x: length * 0.10, y: -width / 2, width: length, height: width)
-                    var path = CGMutablePath()
+                    let path = CGMutablePath()
                     path.addEllipse(in: rect)
                     context.addPath(path)
                     let color = layer == 0 ? palette.glow : palette.accent
@@ -482,7 +482,7 @@ public enum DemoArtwork {
             )
             drawWaterRipples(horizon: horizon, count: 45)
             // Cliff.
-            var cliff = CGMutablePath()
+            let cliff = CGMutablePath()
             cliff.move(to: CGPoint(x: w * 0.34, y: 0))
             cliff.addCurve(to: CGPoint(x: w * 0.66, y: h * 0.26),
                            control1: CGPoint(x: w * 0.50, y: h * 0.06),
@@ -520,7 +520,7 @@ public enum DemoArtwork {
             // Cast shadow.
             context.saveGState()
             context.setBlendMode(.multiply)
-            var shadow = CGMutablePath()
+            let shadow = CGMutablePath()
             shadow.move(to: CGPoint(x: w * 0.48, y: 0))
             shadow.addLine(to: CGPoint(x: w * 0.78, y: 0))
             shadow.addLine(to: CGPoint(x: w * 0.92, y: h))
@@ -533,7 +533,7 @@ public enum DemoArtwork {
             // Plant silhouette.
             for stem in 0..<7 {
                 let baseX = w * (0.02 + CGFloat(stem) * 0.035)
-                var path = CGMutablePath()
+                let path = CGMutablePath()
                 path.move(to: CGPoint(x: baseX, y: 0))
                 path.addQuadCurve(to: CGPoint(x: baseX + w * 0.06, y: h * (0.3 + rng.unit() * 0.4)),
                                   control: CGPoint(x: baseX - w * 0.06, y: h * 0.2))
@@ -565,7 +565,7 @@ public enum DemoArtwork {
                 let x = w * rng.unit()
                 let y = h * rng.unit()
                 let length = h * (0.02 + rng.unit() * 0.14)
-                var path = CGMutablePath()
+                let path = CGMutablePath()
                 path.move(to: CGPoint(x: x, y: y))
                 path.addLine(to: CGPoint(x: x + (rng.unit() - 0.5) * w * 0.01, y: y - length))
                 context.addPath(path)
@@ -660,7 +660,7 @@ public enum DemoArtwork {
                 for i in 0...points where heights[i] > peak * 0.62 {
                     let x = w * CGFloat(i) / CGFloat(points)
                     let y = baseY + heights[i]
-                    var cap = CGMutablePath()
+                    let cap = CGMutablePath()
                     cap.move(to: CGPoint(x: x - peak * 0.16, y: y - peak * 0.16))
                     cap.addLine(to: CGPoint(x: x, y: y))
                     cap.addLine(to: CGPoint(x: x + peak * 0.14, y: y - peak * 0.12))
@@ -707,7 +707,7 @@ public enum DemoArtwork {
                 let y = CGFloat(rng.unit()) * horizon
                 let length = w * (0.03 + rng.unit() * 0.25)
                 let x = w * rng.unit() - length / 2
-                var path = CGMutablePath()
+                let path = CGMutablePath()
                 path.move(to: CGPoint(x: x, y: y))
                 path.addQuadCurve(to: CGPoint(x: x + length, y: y),
                                   control: CGPoint(x: x + length / 2, y: y + h * 0.004 * rng.unit()))
@@ -724,7 +724,7 @@ public enum DemoArtwork {
             for _ in 0..<120 {
                 let x = w * rng.unit()
                 let bladeH = height * (0.25 + rng.unit() * 0.75)
-                var path = CGMutablePath()
+                let path = CGMutablePath()
                 path.move(to: CGPoint(x: x, y: baseY))
                 path.addQuadCurve(to: CGPoint(x: x + (rng.unit() - 0.5) * w * 0.02, y: baseY + bladeH),
                                   control: CGPoint(x: x + (rng.unit() - 0.5) * w * 0.03, y: baseY + bladeH * 0.5))

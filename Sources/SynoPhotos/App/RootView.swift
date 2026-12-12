@@ -47,7 +47,6 @@ struct RootView: View {
 struct MainLibraryView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openWindow) private var openWindow
-    @FocusState private var searchFocused: Bool
 
     var body: some View {
         @Bindable var model = model
@@ -66,7 +65,10 @@ struct MainLibraryView: View {
             .background(AppTheme.windowBackground)
         }
         .navigationSplitViewStyle(.balanced)
-        .inspector(isPresented: $model.inspectorVisible) {
+        .inspector(isPresented: Binding(
+            get: { model.inspectorVisible },
+            set: { model.setInspectorVisible($0) }
+        )) {
             InspectorView()
                 .inspectorColumnWidth(min: 286, ideal: 322, max: 420)
         }
@@ -110,7 +112,7 @@ struct MainLibraryView: View {
                         Image(systemName: "photo")
                             .font(.system(size: 9))
                             .foregroundStyle(.secondary)
-                        Slider(value: $model.zoom, in: 0...1)
+                        Slider(value: Binding(get: { model.zoom }, set: { model.setZoom($0) }), in: 0...1)
                             .controlSize(.mini)
                             .frame(width: 88)
                             .help("缩略图大小")
@@ -122,19 +124,17 @@ struct MainLibraryView: View {
 
                 ToolbarSearchField(
                     text: $model.searchText,
-                    focused: $searchFocused,
+                    focusToken: model.searchFocusToken,
                     onSubmit: { model.submitSearch() },
-                    onClear: { model.cancelSearch() },
-                    onCancel: { model.cancelSearch() }
+                    onClear: { model.cancelSearch() }
                 )
 
                 Button {
-                    model.inspectorVisible.toggle()
+                    model.toggleInspector()
                 } label: {
                     Image(systemName: "info.circle")
                 }
                 .help("显示信息 (⌘I)")
-                .keyboardShortcut("i", modifiers: .command)
 
                 Menu {
                     Button {
@@ -142,8 +142,6 @@ struct MainLibraryView: View {
                     } label: {
                         Label("刷新", systemImage: "arrow.clockwise")
                     }
-                    .keyboardShortcut("r", modifiers: .command)
-
                     Divider()
 
                     Picker("分组方式", selection: Binding(
@@ -178,8 +176,6 @@ struct MainLibraryView: View {
                     } label: {
                         Label("设置…", systemImage: "gearshape")
                     }
-                    .keyboardShortcut(",", modifiers: .command)
-
                     Button {
                         model.signOut(removeAccount: false)
                     } label: {
@@ -197,9 +193,6 @@ struct MainLibraryView: View {
         }
         .onChange(of: model.searchText) { _, _ in
             model.searchTextChanged()
-        }
-        .onChange(of: model.searchFocusToken) { _, _ in
-            searchFocused = true
         }
     }
 }

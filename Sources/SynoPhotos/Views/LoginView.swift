@@ -195,11 +195,6 @@ struct LoginView: View {
             .frame(minHeight: geo.size.height, alignment: .center)
         }
         .scrollIndicators(.hidden)
-        .overlay(alignment: .center) {
-            if isConnecting && !needsOTP {
-                Color.clear.allowsHitTesting(false)
-            }
-        }
         .onChange(of: needsOTP) { _, value in
             if value { otpFocused = true }
         }

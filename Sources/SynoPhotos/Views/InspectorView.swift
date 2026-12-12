@@ -69,16 +69,23 @@ struct PersonCard: View {
         } label: {
             VStack(spacing: 9) {
                 ZStack {
-                    Circle()
-                        .fill(.quaternary)
-                    if let image {
-                        Image(nsImage: image)
-                            .resizable()
-                            .aspectRatio(contentMode: .fill)
+                    if model.isDemo {
+                        Circle()
+                            .fill(avatarGradient)
+                        Text(String(person.displayName.prefix(1)))
+                            .font(.system(size: 46, weight: .semibold, design: .rounded))
+                            .foregroundStyle(.white.opacity(0.94))
                     } else {
-                        Image(systemName: "person.fill")
-                            .font(.system(size: 34, weight: .light))
-                            .foregroundStyle(.tertiary)
+                        Circle().fill(.quaternary)
+                        if let image {
+                            Image(nsImage: image)
+                                .resizable()
+                                .aspectRatio(contentMode: .fill)
+                        } else {
+                            Image(systemName: "person.fill")
+                                .font(.system(size: 34, weight: .light))
+                                .foregroundStyle(.tertiary)
+                        }
                     }
                 }
                 .frame(width: 118, height: 118)
@@ -103,8 +110,22 @@ struct PersonCard: View {
         .buttonStyle(.plain)
         .onHover { hovered = $0 }
         .task(id: person.id) {
+            guard !model.isDemo else { return }
             image = await model.coverImage(for: person)
         }
+    }
+
+    private var avatarGradient: LinearGradient {
+        let hue = Double((person.id &* 47) % 360) / 360
+        return LinearGradient(
+            colors: [
+                Color(hue: hue, saturation: 0.55, brightness: 0.86),
+                Color(hue: (hue + 0.09).truncatingRemainder(dividingBy: 1),
+                       saturation: 0.62, brightness: 0.58),
+            ],
+            startPoint: .topLeading,
+            endPoint: .bottomTrailing
+        )
     }
 }
 

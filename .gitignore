@@ -5,3 +5,4 @@ build/
 Resources/AppIcon.iconset/
 .DS_Store
 *.xcuserstate
+dist/

@@ -42,11 +42,11 @@ struct AppCommands: Commands {
             Button("打开") {
                 model.openViewerForSelection()
             }
-            .keyboardShortcut(.return, modifiers: [])
+            .keyboardShortcut(.return, modifiers: .command)
             .disabled(!hasSelection)
 
             Button("显示信息") {
-                model.inspectorVisible.toggle()
+                model.toggleInspector()
             }
             .keyboardShortcut("i", modifiers: .command)
 
@@ -62,7 +62,7 @@ struct AppCommands: Commands {
             Button("导出…") {
                 model.exportSelected()
             }
-            .keyboardShortcut("e", modifiers: .command)
+            .keyboardShortcut("e", modifiers: [.command, .shift])
             .disabled(model.selection.isEmpty && model.viewerItem == nil)
 
             Button("复制文件名") {
@@ -75,7 +75,6 @@ struct AppCommands: Commands {
             Button("全选") {
                 model.selectAll()
             }
-            .keyboardShortcut("a", modifiers: .command)
             .disabled(model.items.isEmpty)
 
             Button("取消选择") {

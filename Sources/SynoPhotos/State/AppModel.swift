@@ -79,14 +79,13 @@ final class AppModel {
     private(set) var folderRows: [(folder: PhotoFolder, depth: Int)] = []
     private(set) var people: [PhotoPerson] = []
     private(set) var favorites: Set<Int> = []
-    private(set) var folderChildren: [Int: [PhotoFolder]] = [:]
 
     // Selection & presentation
     var selection: Set<String> = []
     private(set) var lastSelectedKey: String?
-    var inspectorVisible = false
-    var groupMode: GroupMode = .month
-    var zoom: Double = 0.28
+    private(set) var inspectorVisible = false
+    private(set) var groupMode: GroupMode = .month
+    private(set) var zoom: Double = 0.28
     var searchText = ""
     private(set) var isSearchActive = false
     private(set) var searchFocusToken = 0
@@ -102,12 +101,23 @@ final class AppModel {
     // Cover caches
     private var albumCovers: [Int: NSImage] = [:]
     private var personCovers: [Int: NSImage] = [:]
-    private var coverRequests: Set<String> = []
 
     private var loadGeneration = 0
     private var searchTask: Task<Void, Never>?
     private var toastTask: Task<Void, Never>?
     private let pageSize = 200
+
+    init() {
+        let defaults = UserDefaults.standard
+        if let raw = defaults.string(forKey: "synophotos.groupMode"),
+           let mode = GroupMode(rawValue: raw) {
+            groupMode = mode
+        }
+        if defaults.object(forKey: "synophotos.zoom") != nil {
+            zoom = min(1, max(0, defaults.double(forKey: "synophotos.zoom")))
+        }
+        inspectorVisible = defaults.bool(forKey: "synophotos.inspectorVisible")
+    }
 
     var selectedItems: [PhotoItem] {
         items.filter { selection.contains($0.stableKey) }
@@ -422,14 +432,6 @@ final class AppModel {
         self.people = people
     }
 
-    func children(of folder: PhotoFolder) async -> [PhotoFolder] {
-        if let cached = folderChildren[folder.id] { return cached }
-        guard let service else { return [] }
-        let children = (try? await service.fetchFolders(parentID: folder.id, space: folder.space)) ?? []
-        folderChildren[folder.id] = children
-        return children
-    }
-
     // MARK: - Navigation
 
     func select(_ item: SidebarItemID, pushHistory: Bool = true) {
@@ -675,7 +677,7 @@ final class AppModel {
         }
         lastSelectedKey = key
         if selection.count == 1, singleSelectedItem == nil {
-            inspectorVisible = false
+            setInspectorVisible(false)
         }
     }
 
@@ -701,7 +703,7 @@ final class AppModel {
 
     func inspect(_ item: PhotoItem) {
         selectOnly(item)
-        inspectorVisible = true
+        setInspectorVisible(true)
     }
 
     func inspectSelection() {
@@ -709,7 +711,7 @@ final class AppModel {
             showToast("请选择项目")
             return
         }
-        inspectorVisible = true
+        setInspectorVisible(true)
     }
 
     func selectAll() {
@@ -993,17 +995,32 @@ final class AppModel {
 
     func setGroupMode(_ mode: GroupMode) {
         groupMode = mode
+        UserDefaults.standard.set(mode.rawValue, forKey: "synophotos.groupMode")
+    }
+
+    func setZoom(_ value: Double) {
+        zoom = min(1, max(0, value))
+        UserDefaults.standard.set(zoom, forKey: "synophotos.zoom")
+    }
+
+    func setInspectorVisible(_ visible: Bool) {
+        inspectorVisible = visible
+        UserDefaults.standard.set(visible, forKey: "synophotos.inspectorVisible")
+    }
+
+    func toggleInspector() {
+        setInspectorVisible(!inspectorVisible)
     }
 
     func zoomIn() {
-        zoom = min(1, zoom + 0.12)
+        setZoom(zoom + 0.12)
     }
 
     func zoomOut() {
-        zoom = max(0, zoom - 0.12)
+        setZoom(zoom - 0.12)
     }
 
     func resetZoom() {
-        zoom = 0.28
+        setZoom(0.28)
     }
 }

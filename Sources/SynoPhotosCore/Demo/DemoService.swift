@@ -6,13 +6,15 @@ public actor DemoService: PhotoLibraryService {
     public nonisolated let isDemo: Bool = true
 
     private let library: DemoLibrary
+    private let latencyEnabled: Bool
     private var favorites: Set<Int>
     private var imageCache: [String: Data] = [:]
     private var cacheOrder: [String] = []
 
-    public init(accountTitle: String = "演示图库") {
+    public init(accountTitle: String = "演示图库", latencyEnabled: Bool = true) {
         self.accountTitle = accountTitle
         self.library = DemoLibrary.shared
+        self.latencyEnabled = latencyEnabled
         self.favorites = DemoLibrary.shared.initialFavoriteIDs
     }
 
@@ -166,6 +168,7 @@ public actor DemoService: PhotoLibraryService {
     }
 
     private func simulateLatency(milliseconds: Int = 90) async throws {
+        guard latencyEnabled else { return }
         try? await Task.sleep(nanoseconds: UInt64(milliseconds) * 1_000_000)
     }
 }

@@ -1,0 +1,239 @@
+# Syno Photos
+
+<p align="center"><img src="docs/icon.png" width="120" alt="Syno Photos icon" /></p>
+
+<p align="center"><b>为群晖 Synology Photos 打造的原生 macOS 客户端</b><br/>
+SwiftUI · 界面参考 macOS 照片 App · 支持个人空间与共享空间</p>
+
+<p align="center"><img src="docs/screenshots/timeline.png" alt="时间线" /></p>
+
+Syno Photos 是一个非官方的群晖 NAS 照片客户端。它直接连接 DSM 上的
+Synology Photos Web API，在 Mac 上提供接近系统「照片」App 的浏览、查看与
+导出体验，同时内置一个完全离线的演示图库，方便在没有 NAS 时体验界面。
+
+> 本项目与 Synology 官方无关。Synology Photos 的 Web API 未被官方公开承诺，
+> DSM 升级后接口可能发生变化。
+
+## 功能
+
+### 连接与账号
+- 输入 NAS 地址即可连接：支持 `https://host:5001`、`http://host:5000`、
+  反向代理路径，以及 Synology Photos 的 `/photo` 登录门户地址。
+- 自动探测 `/webapi` 与 `/photo/webapi` 两种 Photos API 入口。
+- 支持 DSM 两步验证（OTP），登录失败时有明确的中文错误提示。
+- 可选「信任自签名证书」，只对当前服务器主机生效。
+- 密码保存在 macOS 钥匙串；可选自动登录；退出登录会删除保存的密码。
+- 「浏览演示图库」无需网络即可打开完整的离线示例。
+
+### 图库浏览
+- **时间线**：按年 / 月 / 日分组的粘性分组网格，滚动加载更多。
+- **共享空间**：读取 `SYNO.FotoTeam.*` 共享空间内容。
+- **相簿**：普通相簿与条件相簿；侧边栏显示封面与项目数量。
+- **文件夹**：自动展开个人空间文件夹树，保留层级缩进。
+- **人物**：读取 NAS 端人脸识别结果（演示模式使用彩色姓名头像）。
+- **收藏、最近添加**、**视频 / 照片 / 实况照片** 媒体类型筛选。
+- **搜索**：按文件名、地点、相机型号与描述搜索，结果同样按日期分组。
+- 网格缩放滑杆、前进/后退历史、右键菜单、悬浮信息、实况/视频时长角标。
+- 支持单选、⌘ 多选、⇧ 连选、全选与批量操作。
+
+### 查看器
+- 独立的全窗口查看器，深色沉浸式界面，类似「照片」App 的查看体验。
+- 先加载大尺寸缩略图，再在后台渐进加载原图；原图下载失败时自动回退大图。
+- 双指缩放、拖拽平移、双击 1×/2.4× 切换；←/→ 切换照片，Esc 关闭。
+- 底部胶片带可快速跳转；`I` 打开右侧元数据面板，`F` 切换收藏。
+- 视频：优先使用 `SYNO.Foto.Streaming` 在线播放；失败时通过带鉴权的下载接口
+  保存原片到临时目录再播放，兼容更多 NAS 证书配置。
+- 演示模式视频提供带进度条和 Ken Burns 动效的预览。
+
+### 信息与导出
+- 右侧信息面板：拍摄时间、添加时间、尺寸、大小、相机、镜头、光圈、快门、
+  ISO、焦距、地点、坐标、标签、描述与相关人物。
+- 单张导出使用保存面板；多选导出使用文件夹选择器，原图逐个下载并自动重命名
+  冲突文件。演示模式导出为 JPEG，视频导出封面图。
+- 可一键复制文件名。
+
+### 快捷键
+
+| 快捷键 | 操作 |
+| --- | --- |
+| `⌘F` | 聚焦搜索框 |
+| `⌘↩` | 在查看器中打开所选照片 |
+| `⌘I` | 显示/隐藏信息面板 |
+| `⌘L` | 收藏/取消收藏所选 |
+| `⇧⌘E` | 导出所选 |
+| `⌘R` | 刷新 |
+| `⌘=` / `⌘-` / `⌘0` | 放大/缩小/恢复缩略图 |
+| `←` / `→` | 查看器中上一张/下一张 |
+| `I` / `F` / `Esc` | 查看器中信息/收藏/关闭 |
+| `⌘,` | 设置 |
+
+（`⌘A` 保留给文本选择；网格的全选请使用「照片 → 全选」菜单。）
+
+### 其他
+- 设置窗口：分组方式、缩略图大小、启动时信息面板、缓存占用/清理、账号管理。
+- 缩略图使用内存 + 磁盘两级缓存（可清理），并支持并发去重。
+- 偏好（分组、缩放、信息面板）持久化到 UserDefaults。
+- 中文界面，跟随系统深色/浅色外观；查看器固定深色。
+
+## 截图
+
+| 登录 | 查看器 + 信息 |
+| --- | --- |
+| ![登录](docs/screenshots/login.png) | ![查看器](docs/screenshots/viewer.png) |
+
+| 人物 | 相簿 |
+| --- | --- |
+| ![人物](docs/screenshots/people.png) | ![相簿](docs/screenshots/album.png) |
+
+<p align="center"><img src="docs/screenshots/search.png" alt="搜索" /></p>
+
+<p align="center"><img src="docs/screenshots/settings.png" width="600" alt="设置" /></p>
+
+## 环境要求
+
+- macOS 14 Sonoma 或更高版本。
+- 构建建议使用 Xcode 15+ 与 Swift 5.9+（本项目在 Swift 6.4 / macOS 27 上开发）。
+- NAS 需要 DSM 7.x，并安装、启用了 **Synology Photos** 套件（不兼容旧版 Photo Station）。
+- 登录账号需要具备访问个人空间/共享空间的权限。
+- 若启用了两步验证，请准备好身份验证器。
+
+## 构建与运行
+
+```bash
+# 构建 .app（默认 debug）
+./scripts/build_app.sh
+
+# 或构建 release
+./scripts/build_app.sh release
+
+# 生成可分发包 dist/SynoPhotos-1.0.0.zip
+./scripts/package.sh
+
+# 运行
+open build/SynoPhotos.app
+```
+
+也可以直接用 Xcode 打开 `Package.swift`，选择 `SynoPhotos` scheme 运行。
+应用资源包由 SwiftPM 生成，`scripts/build_app.sh` 会把它和 Info.plist、图标一起
+组装成可运行的 `.app`。
+
+运行测试：
+
+```bash
+swift test
+# 在受限的沙盒/CI 环境中可追加：
+swift test --disable-sandbox
+```
+
+图标可重新生成：
+
+```bash
+swift scripts/make_icon.swift
+```
+
+> 构建产物使用 ad-hoc 签名，没有经过 Apple 公证。首次打开时如果被 Gatekeeper
+> 拦截，请在 Finder 中右键 → 打开，或在「系统设置 → 隐私与安全性」中允许。
+> 仓库中提供的发布包为 Apple Silicon (arm64)；Intel Mac 可从源码重新构建。
+
+## 连接群晖 NAS
+
+1. 在 DSM 套件中心安装并打开 **Synology Photos**，确认已启用相册索引。
+2. 在 DSM 控制面板中确认账号有访问权限；如需两步验证请准备验证器。
+3. 在客户端填写服务器地址，例如：
+   - `https://192.168.1.10:5001`（DSM HTTPS 默认端口）
+   - `http://192.168.1.10:5000`（DSM HTTP 默认端口）
+   - `https://photos.example.com`（反向代理到 DSM/Photos）
+   - `https://nas.example.com/photo`（Photos 登录门户路径）
+4. 如果 NAS 使用自签名证书，勾选「信任自签名证书」。
+5. 点击「连接」。需要 OTP 时会自动切换为验证码输入界面。
+6. 没有 NAS 时点击「浏览演示图库」即可体验全部界面和主要交互。
+
+### 工作原理
+
+- 登录：`SYNO.API.Auth`，`session=webui`、`format=cookie`、
+  `enable_syno_token=yes`；之后的请求使用 `Cookie: id=<sid>` 与
+  `X-Syno-Token` 头。
+- 入口探测：依次请求 `/webapi/entry.cgi` 与 `/photo/webapi/entry.cgi`
+  上的 `SYNO.Foto.Browse.Item`，选择可用入口。
+- 浏览：`SYNO.Foto.Browse.Item` / `Folder` / `Album` / `Person`、
+  `SYNO.FotoTeam.*`、`SYNO.Foto.Favorite`、`SYNO.Foto.Search.Search`。
+- 图片：`SYNO.Foto.Thumbnail`（`sm`/`m`/`xl`）；原图：
+  `SYNO.Foto.Download`，若返回 ZIP 会自动解包。
+- 视频：`SYNO.Foto.Streaming`；失败时回退 `SYNO.Foto.Download`。
+- 会话过期（错误码 106/107/119）会自动重新登录并重试一次。
+
+接口实现参考了社区整理的非官方文档：
+
+- [arran4/SynologyPhotosAPI](https://github.com/arran4/SynologyPhotosAPI)
+- [N4S4/synology-api](https://github.com/N4S4/synology-api)
+
+## 测试
+
+`Tests/SynoPhotosCoreTests` 包含 36 个 XCTest，覆盖：
+
+- `PhotoItem` / 相簿 / 文件夹 / 人物 / EXIF / GPS 的容错 JSON 解码；
+- 按年、月、日分组及中文标题；
+- 演示图库的分页、相簿、文件夹、人物、收藏、搜索、视频与缩略图；
+- 服务器地址规范化；
+- 基于 `URLProtocol` 的模拟 NAS HTTP 测试：登录参数、入口回退、
+  OTP、错误密码、会话过期重登、缩略图/原图请求、收藏接口。
+
+> 开发环境没有可用的真实 NAS，因此真实设备联调需要你在自己的 NAS 上完成。
+> 建议真机验证：登录 + 两步验证、自签名证书、多个账号权限、共享空间、
+> 收藏 API（部分 DSM 版本没有 `SYNO.Foto.Favorite`）、原图 ZIP 下载、
+> 视频流播放与回退。遇到接口差异时，`SynologyService.swift` 中的错误与参数
+> 日志可以帮助定位。
+
+## 已知限制
+
+- 目前是**只读 + 导出**客户端：不支持上传、删除、创建/编辑相簿、分享链接、
+  共享相簿口令等写操作。
+- 不支持 DSM 6 的 Photo Station；仅面向 DSM 7 + Synology Photos。
+- 不支持多账号同时登录；一个窗口对应一个已保存账号。
+- 人物识别结果完全依赖 NAS 端「人物」功能；未启用时人物页为空。
+- 预览使用 NAS 生成的缩略图；原图导出保持原格式，不进行 HEIC 转码。
+- 在线视频播放受 NAS 证书与转码状态影响；失败时会下载原片后播放，
+  大视频可能需要等待。
+- 非官方 API，DSM 升级后可能需要适配；请自行评估使用风险。
+- 仅提供简体中文界面。
+
+## 项目结构
+
+```
+Sources/
+  SynoPhotosCore/                 # 可测试的核心模块
+    API/SynologyService.swift     # 登录、入口探测、浏览/搜索/缩略图/下载
+    API/SynologyError.swift
+    Models/PhotoItem.swift        # 容错解码的 API 模型
+    Models/Collections.swift      # 相簿、文件夹、人物
+    Models/LibraryScope.swift
+    Services/PhotoLibraryService.swift
+    Services/ThumbnailStore.swift # 内存 + 磁盘缓存、并发去重
+    Demo/                         # 演示图库、内置照片、程序化插画
+    Auth/CredentialStore.swift    # 钥匙串 + 账号设置
+    Support/Grouping.swift        # 日期分组、格式化
+  SynoPhotos/                     # SwiftUI 应用
+    App/                          # @main、主窗口、菜单命令
+    State/AppModel.swift          # 会话、导航、选择、收藏、导出
+    Views/                        # 登录、侧边栏、网格、查看器、信息、设置
+    Components/                   # 主题、缩略图、元数据、搜索框
+Resources/
+  Info.plist, AppIcon.icns
+Tests/SynoPhotosCoreTests/        # 36 个单元/HTTP 测试
+scripts/
+  build_app.sh                    # 构建并组装 .app
+  make_icon.swift                 # 生成 AppIcon.icns
+docs/screenshots/                 # README 截图
+```
+
+## 演示图库
+
+演示图库包含 84 个条目（照片/实况/视频）、7 个相簿、10 个文件夹、
+5 个人物和 10 个收藏。示例照片来自 Picsum/Unsplash，仅用于界面演示；
+完整摄影师名单见 [CREDITS.md](CREDITS.md)。登录页主视觉、App 图标与演示视频
+封面动效由本项目生成。
+
+## 许可证
+
+代码以 [MIT License](LICENSE) 发布。演示摄影作品按 Unsplash License 使用，
+详见 [CREDITS.md](CREDITS.md)。Synology、Synology Photos、DSM 是其各自的商标。

@@ -42,6 +42,11 @@ public actor SynologyService: PhotoLibraryService {
     // MARK: - Init
 
     public init(configuration: Configuration) throws {
+        try self.init(configuration: configuration, session: nil)
+    }
+
+    /// Test seam: allows injecting a URLSession backed by a mock protocol.
+    init(configuration: Configuration, session injectedSession: URLSession?) throws {
         let normalized = try Self.normalizedBaseURL(configuration.server)
         self.baseURL = normalized
         self.username = configuration.username
@@ -67,11 +72,16 @@ public actor SynologyService: PhotoLibraryService {
         if !configuration.allowSelfSigned {
             sessionConfiguration.tlsMinimumSupportedProtocolVersion = .TLSv12
         }
-        let delegate = SynologyTrustDelegate(
-            allowSelfSigned: configuration.allowSelfSigned,
-            host: normalized.host
-        )
-        self.session = URLSession(configuration: sessionConfiguration, delegate: delegate, delegateQueue: nil)
+        if let injectedSession {
+            self.session = injectedSession
+        } else {
+            let delegate = SynologyTrustDelegate(
+                allowSelfSigned: configuration.allowSelfSigned,
+                host: normalized.host
+            )
+            self.session = URLSession(configuration: sessionConfiguration,
+                                     delegate: delegate, delegateQueue: nil)
+        }
     }
 
     // MARK: - URL normalization
@@ -231,8 +241,13 @@ public actor SynologyService: PhotoLibraryService {
             "additional": "[\"thumbnail\"]",
         ]
         do {
-            let data = try await post(root.appendingPathComponent("entry.cgi"),
-                                      params: params, authorized: true)
+            let url = entryURL(root: root, api: "SYNO.Foto.Browse.Item",
+                               version: "1", method: "list")
+            var probeParams = params
+            probeParams.removeValue(forKey: "api")
+            probeParams.removeValue(forKey: "version")
+            probeParams.removeValue(forKey: "method")
+            let data = try await post(url, params: probeParams, authorized: true)
             let envelope = try decoder.decode(SuccessEnvelope.self, from: data)
             if envelope.success == true { return true }
             if let code = envelope.error?.code, [102, 103, 104, 105].contains(code) {
@@ -595,6 +610,23 @@ public actor SynologyService: PhotoLibraryService {
 
     // MARK: - HTTP
 
+    private func entryURL(root: URL, api: String, version: String, method: String) -> URL {
+        var components = URLComponents(
+            url: root.appendingPathComponent("entry.cgi"),
+            resolvingAgainstBaseURL: false
+        )!
+        var items = [
+            URLQueryItem(name: "api", value: api),
+            URLQueryItem(name: "version", value: version),
+            URLQueryItem(name: "method", value: method),
+        ]
+        if let synoToken {
+            items.append(URLQueryItem(name: "SynoToken", value: synoToken))
+        }
+        components.queryItems = items
+        return components.url ?? root.appendingPathComponent("entry.cgi")
+    }
+
     private func makeGETURL(root: URL, params: [String: String]) -> URL? {
         var components = URLComponents(
             url: root.appendingPathComponent("entry.cgi"),
@@ -622,7 +654,11 @@ public actor SynologyService: PhotoLibraryService {
         request.httpMethod = "POST"
         request.setValue("application/x-www-form-urlencoded; charset=UTF-8",
                          forHTTPHeaderField: "Content-Type")
-        request.httpBody = Self.formBody(params).data(using: .utf8)
+        var body = params
+        if authorized, let sid, body["_sid"] == nil {
+            body["_sid"] = sid
+        }
+        request.httpBody = Self.formBody(body).data(using: .utf8)
         if authorized {
             applyAuthHeaders(&request)
             request.setValue("application/json, text/plain, */*", forHTTPHeaderField: "Accept")
@@ -682,14 +718,11 @@ public actor SynologyService: PhotoLibraryService {
                                        params: [String: String] = [:],
                                        retryAuth: Bool = true) async throws -> T {
         try await ensureLoggedIn()
-        var all = params
-        all["api"] = api
-        all["method"] = method
-        if all["version"] == nil { all["version"] = "1" }
-        if let synoToken { all["SynoToken"] = synoToken }
+        let root = photoRoot ?? roots[0]
+        let version = params["version"] ?? "1"
+        let url = entryURL(root: root, api: api, version: version, method: method)
 
-        let data = try await post((photoRoot ?? roots[0]).appendingPathComponent("entry.cgi"),
-                                  params: all, authorized: true)
+        let data = try await post(url, params: params, authorized: true)
         let envelope: Envelope<T>
         do {
             envelope = try decoder.decode(Envelope<T>.self, from: data)
@@ -720,13 +753,10 @@ public actor SynologyService: PhotoLibraryService {
     private func apiSuccess(api: String, method: String,
                             params: [String: String] = [:], retryAuth: Bool = true) async throws {
         try await ensureLoggedIn()
-        var all = params
-        all["api"] = api
-        all["method"] = method
-        if all["version"] == nil { all["version"] = "1" }
-        if let synoToken { all["SynoToken"] = synoToken }
-        let data = try await post((photoRoot ?? roots[0]).appendingPathComponent("entry.cgi"),
-                                  params: all, authorized: true)
+        let root = photoRoot ?? roots[0]
+        let version = params["version"] ?? "1"
+        let url = entryURL(root: root, api: api, version: version, method: method)
+        let data = try await post(url, params: params, authorized: true)
         let envelope = try decoder.decode(SuccessEnvelope.self, from: data)
         guard envelope.success == true else {
             let code = envelope.error?.code ?? -1
@@ -741,13 +771,10 @@ public actor SynologyService: PhotoLibraryService {
     private func apiRawData(api: String, method: String,
                             params: [String: String] = [:], retryAuth: Bool = true) async throws -> Data {
         try await ensureLoggedIn()
-        var all = params
-        all["api"] = api
-        all["method"] = method
-        if all["version"] == nil { all["version"] = "1" }
-        if let synoToken { all["SynoToken"] = synoToken }
-        let data = try await post((photoRoot ?? roots[0]).appendingPathComponent("entry.cgi"),
-                                  params: all, authorized: true)
+        let root = photoRoot ?? roots[0]
+        let version = params["version"] ?? "1"
+        let url = entryURL(root: root, api: api, version: version, method: method)
+        let data = try await post(url, params: params, authorized: true)
         if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
             let success = (json["success"] as? Bool) ?? ((json["success"] as? NSNumber)?.boolValue ?? false)
             if !success {

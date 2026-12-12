@@ -10,6 +10,7 @@ struct SidebarView: View {
                 Label("时间线", systemImage: "photo.on.rectangle.angled")
                     .tag(SidebarItemID.timeline)
                 Label("收藏", systemImage: "heart")
+                    .badge(model.favorites.count)
                     .tag(SidebarItemID.favorites)
                 Label("最近添加", systemImage: "clock")
                     .tag(SidebarItemID.recentlyAdded)
