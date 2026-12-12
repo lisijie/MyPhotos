@@ -250,6 +250,7 @@ struct MainLibraryView: View {
             AddToAlbumSheet()
                 .environment(model)
         }
+        .background(ScrollChromeConfigurator())
         .onChange(of: model.isViewerOpen) { _, isOpen in
             updateSidebarVisibilityForViewer(isOpen: isOpen, enteringFullScreen: false)
         }
