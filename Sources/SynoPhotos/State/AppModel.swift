@@ -1,0 +1,1009 @@
+import AppKit
+import Foundation
+import Observation
+import SynoPhotosCore
+
+enum SessionState: Equatable {
+    case loggedOut
+    case connecting
+    case needsOTP
+    case ready
+}
+
+enum SidebarItemID: Hashable {
+    case timeline
+    case favorites
+    case recentlyAdded
+    case people
+    case sharedSpace
+    case media(MediaKind)
+    case album(id: Int, name: String)
+    case folder(id: Int, name: String)
+    case person(id: Int, name: String)
+}
+
+struct ViewerSession: Identifiable {
+    let id = UUID()
+    var items: [PhotoItem]
+    var index: Int
+
+    var current: PhotoItem? {
+        guard items.indices.contains(index) else { return nil }
+        return items[index]
+    }
+}
+
+struct PendingConnection {
+    let server: String
+    let username: String
+    let password: String
+    let allowSelfSigned: Bool
+    let rememberPassword: Bool
+    let service: SynologyService
+}
+
+@MainActor
+@Observable
+final class AppModel {
+    // Session
+    private(set) var sessionState: SessionState = .loggedOut
+    private(set) var isDemo = false
+    private(set) var accountTitle = ""
+    private(set) var serverDisplay = ""
+    private(set) var service: (any PhotoLibraryService)?
+    private(set) var store: ThumbnailStore?
+    private(set) var savedAccount: SavedAccount?
+    private(set) var isBootstrapped = false
+    var loginError: String?
+    private(set) var pendingConnection: PendingConnection?
+    var pendingOTP = ""
+
+    // Navigation
+    private(set) var selectionID: SidebarItemID = .timeline
+    private(set) var currentScope: LibraryScope = .timeline(space: .personal)
+    private(set) var screenTitle = "时间线"
+    private(set) var showPeopleGallery = false
+    private(set) var history: [SidebarItemID] = [.timeline]
+    private(set) var historyIndex = 0
+    var canGoBack: Bool { historyIndex > 0 }
+    var canGoForward: Bool { historyIndex + 1 < history.count }
+
+    // Library
+    private(set) var items: [PhotoItem] = []
+    private(set) var totalCount: Int?
+    private(set) var isLoading = false
+    private(set) var isLoadingMore = false
+    private(set) var hasMore = false
+    private(set) var errorMessage: String?
+    private(set) var albums: [PhotoAlbum] = []
+    private(set) var folderRows: [(folder: PhotoFolder, depth: Int)] = []
+    private(set) var people: [PhotoPerson] = []
+    private(set) var favorites: Set<Int> = []
+    private(set) var folderChildren: [Int: [PhotoFolder]] = [:]
+
+    // Selection & presentation
+    var selection: Set<String> = []
+    private(set) var lastSelectedKey: String?
+    var inspectorVisible = false
+    var groupMode: GroupMode = .month
+    var zoom: Double = 0.28
+    var searchText = ""
+    private(set) var isSearchActive = false
+    private(set) var searchFocusToken = 0
+    var viewer: ViewerSession?
+    var viewerInfoVisible = false
+    private(set) var viewerRequestToken = 0
+    var toast: String?
+
+    // Settings/cache
+    private(set) var cacheUsage: Int64 = 0
+    private(set) var isLoadingCatalogs = false
+
+    // Cover caches
+    private var albumCovers: [Int: NSImage] = [:]
+    private var personCovers: [Int: NSImage] = [:]
+    private var coverRequests: Set<String> = []
+
+    private var loadGeneration = 0
+    private var searchTask: Task<Void, Never>?
+    private var toastTask: Task<Void, Never>?
+    private let pageSize = 200
+
+    var selectedItems: [PhotoItem] {
+        items.filter { selection.contains($0.stableKey) }
+    }
+
+    var singleSelectedItem: PhotoItem? {
+        let selected = selectedItems
+        return selected.count == 1 ? selected[0] : nil
+    }
+
+    var currentItems: [PhotoItem] { items }
+
+    var sections: [DateSection] {
+        ItemGrouping.sections(items: items, mode: groupMode)
+    }
+
+    var countSubtitle: String {
+        if isSearchActive { return items.isEmpty ? "无结果" : "\(items.count) 个结果" }
+        if showPeopleGallery { return "\(people.count) 人" }
+        if isLoading && items.isEmpty { return "正在载入…" }
+        if let totalCount { return DisplayFormat.count(totalCount) }
+        return DisplayFormat.count(items.count)
+    }
+
+    var viewerItem: PhotoItem? { viewer?.current }
+
+    var isViewerOpen: Bool { viewer != nil }
+
+    var serverHost: String {
+        if isDemo { return "演示图库" }
+        return URL(string: serverDisplay)?.host ?? serverDisplay
+    }
+
+    // MARK: - Bootstrap
+
+    func bootstrap() {
+        guard !isBootstrapped else { return }
+        isBootstrapped = true
+
+        if CommandLine.arguments.contains("--demo") || CommandLine.arguments.contains("--demo-mode") {
+            startDemo()
+            return
+        }
+
+        if let saved = AccountStore.shared.load() {
+            savedAccount = saved
+            serverDisplay = saved.server
+            accountTitle = "\(saved.username) · \(URL(string: saved.server)?.host ?? "")"
+            if saved.rememberPassword,
+               let password = CredentialStore.password(for: saved.credentialKey),
+               !password.isEmpty {
+                Task {
+                    await connect(server: saved.server, username: saved.username,
+                                  password: password, allowSelfSigned: saved.allowSelfSigned,
+                                  rememberPassword: true, isAutomatic: true)
+                }
+                return
+            }
+        }
+        sessionState = .loggedOut
+    }
+
+    // MARK: - Login
+
+    func connect(server rawServer: String, username: String, password: String,
+                 allowSelfSigned: Bool, rememberPassword: Bool,
+                 isAutomatic: Bool = false) async {
+        let server = rawServer.trimmingCharacters(in: .whitespacesAndNewlines)
+        let user = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !server.isEmpty, !user.isEmpty, !password.isEmpty else {
+            loginError = "请填写服务器地址、账号和密码。"
+            sessionState = .loggedOut
+            return
+        }
+
+        sessionState = .connecting
+        loginError = nil
+        pendingConnection = nil
+
+        do {
+            let url = try SynologyService.normalizedBaseURL(from: server)
+            let configuration = SynologyService.Configuration(
+                server: url, username: user, password: password,
+                allowSelfSigned: allowSelfSigned
+            )
+            let service = try SynologyService(configuration: configuration)
+            try await service.authenticate()
+            await finishLogin(service: service, server: url.absoluteString,
+                              username: user, password: password,
+                              allowSelfSigned: allowSelfSigned,
+                              rememberPassword: rememberPassword)
+        } catch let error as SynologyAuthError {
+            if case .otpRequired = error {
+                do {
+                    let url = try SynologyService.normalizedBaseURL(from: server)
+                    let configuration = SynologyService.Configuration(
+                        server: url, username: user, password: password,
+                        allowSelfSigned: allowSelfSigned
+                    )
+                    let service = try SynologyService(configuration: configuration)
+                    pendingConnection = PendingConnection(
+                        server: url.absoluteString, username: user, password: password,
+                        allowSelfSigned: allowSelfSigned, rememberPassword: rememberPassword,
+                        service: service
+                    )
+                    sessionState = .needsOTP
+                    pendingOTP = ""
+                    loginError = nil
+                } catch {
+                    sessionState = .loggedOut
+                    loginError = error.localizedDescription
+                }
+            } else {
+                sessionState = .loggedOut
+                loginError = error.localizedDescription
+                if isAutomatic {
+                    savedAccount = nil
+                }
+            }
+        } catch {
+            sessionState = .loggedOut
+            loginError = error.localizedDescription
+        }
+    }
+
+    func submitOTP() async {
+        guard let pending = pendingConnection else {
+            sessionState = .loggedOut
+            return
+        }
+        let code = pendingOTP.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !code.isEmpty else {
+            loginError = "请输入两步验证码。"
+            return
+        }
+        sessionState = .connecting
+        loginError = nil
+        do {
+            try await pending.service.authenticate(otpCode: code)
+            await finishLogin(service: pending.service, server: pending.server,
+                              username: pending.username, password: pending.password,
+                              allowSelfSigned: pending.allowSelfSigned,
+                              rememberPassword: pending.rememberPassword)
+            pendingConnection = nil
+            pendingOTP = ""
+        } catch {
+            sessionState = .needsOTP
+            loginError = error.localizedDescription
+        }
+    }
+
+    func cancelOTP() {
+        pendingConnection = nil
+        pendingOTP = ""
+        loginError = nil
+        sessionState = .loggedOut
+    }
+
+    private func finishLogin(service: SynologyService, server: String, username: String,
+                             password: String, allowSelfSigned: Bool,
+                             rememberPassword: Bool) async {
+        let account = SavedAccount(
+            server: server, username: username, allowSelfSigned: allowSelfSigned,
+            rememberPassword: rememberPassword, lastConnected: Date()
+        )
+        savedAccount = account
+        AccountStore.shared.save(account)
+        if rememberPassword {
+            CredentialStore.save(password: password, account: account.credentialKey)
+        } else {
+            CredentialStore.delete(account: account.credentialKey)
+        }
+
+        self.service = service
+        self.store = ThumbnailStore(service: service, namespace: account.credentialKey)
+        self.isDemo = false
+        self.accountTitle = service.accountTitle
+        self.serverDisplay = server
+        self.loginError = nil
+        self.pendingConnection = nil
+        self.sessionState = .ready
+        prepareInitialSelection()
+        await loadCatalogs()
+        if let favorites = try? await service.favoriteIDs() {
+            self.favorites = favorites
+        }
+        await loadPage(reset: true)
+        refreshCacheUsage()
+    }
+
+    func startDemo() {
+        guard sessionState != .ready else { return }
+        let service = DemoService()
+        self.service = service
+        self.store = ThumbnailStore(service: service, namespace: "demo")
+        self.isDemo = true
+        self.accountTitle = "演示图库"
+        self.serverDisplay = "内置离线演示"
+        self.loginError = nil
+        self.pendingConnection = nil
+        self.sessionState = .ready
+        prepareInitialSelection()
+        Task {
+            await loadCatalogs()
+            if let ids = try? await service.favoriteIDs() {
+                favorites = ids
+            }
+            await loadPage(reset: true)
+            refreshCacheUsage()
+        }
+    }
+
+    private func prepareInitialSelection() {
+        selectionID = .timeline
+        currentScope = .timeline(space: .personal)
+        screenTitle = "时间线"
+        showPeopleGallery = false
+        selection = []
+        lastSelectedKey = nil
+        history = [.timeline]
+        historyIndex = 0
+        items = []
+        albums = []
+        folderRows = []
+        people = []
+        favorites = []
+        albumCovers = [:]
+        personCovers = [:]
+        viewer = nil
+        searchText = ""
+        isSearchActive = false
+    }
+
+    func signOut(removeAccount: Bool) {
+        let currentService = service
+        let saved = savedAccount
+        Task { await currentService?.signOut() }
+        if let saved {
+            CredentialStore.delete(account: saved.credentialKey)
+            if removeAccount {
+                AccountStore.shared.clear()
+                savedAccount = nil
+            } else {
+                var updated = saved
+                updated.rememberPassword = false
+                savedAccount = updated
+                AccountStore.shared.save(updated)
+            }
+        }
+        service = nil
+        store = nil
+        isDemo = false
+        sessionState = .loggedOut
+        loginError = nil
+        prepareInitialSelection()
+        items = []
+        totalCount = nil
+        toast = nil
+    }
+
+    // MARK: - Catalog
+
+    func loadCatalogs() async {
+        guard let service else { return }
+        isLoadingCatalogs = true
+        defer { isLoadingCatalogs = false }
+
+        async let albumsTask = service.fetchAlbums()
+        async let foldersTask = service.fetchFolders(parentID: nil, space: .personal)
+        async let peopleTask = service.fetchPeople(space: .personal)
+
+        albums = (try? await albumsTask) ?? []
+        let roots = (try? await foldersTask) ?? []
+        people = (try? await peopleTask) ?? []
+
+        await loadFolderTree(roots: roots, service: service)
+    }
+
+    private func loadFolderTree(roots: [PhotoFolder], service: any PhotoLibraryService) async {
+        var all: [PhotoFolder] = roots
+        var seen = Set(roots.map(\.id))
+        var frontier = roots
+        var depth = 0
+
+        while depth < 4, !frontier.isEmpty, all.count < 400 {
+            let parents = frontier.prefix(60)
+            var next: [PhotoFolder] = []
+            await withTaskGroup(of: [PhotoFolder].self) { group in
+                for parent in parents {
+                    group.addTask {
+                        (try? await service.fetchFolders(parentID: parent.id, space: .personal)) ?? []
+                    }
+                }
+                for await children in group {
+                    for child in children where !seen.contains(child.id) {
+                        seen.insert(child.id)
+                        next.append(child)
+                    }
+                }
+            }
+            all.append(contentsOf: next)
+            frontier = next
+            depth += 1
+        }
+
+        folderRows = all
+            .map { (folder: $0, depth: max(0, $0.depth)) }
+            .sorted { $0.folder.fullPath.localizedStandardCompare($1.folder.fullPath) == .orderedAscending }
+    }
+
+    func replacePeople(_ people: [PhotoPerson]) {
+        self.people = people
+    }
+
+    func children(of folder: PhotoFolder) async -> [PhotoFolder] {
+        if let cached = folderChildren[folder.id] { return cached }
+        guard let service else { return [] }
+        let children = (try? await service.fetchFolders(parentID: folder.id, space: folder.space)) ?? []
+        folderChildren[folder.id] = children
+        return children
+    }
+
+    // MARK: - Navigation
+
+    func select(_ item: SidebarItemID, pushHistory: Bool = true) {
+        let wasSearching = isSearchActive
+        if isSearchActive {
+            searchText = ""
+            isSearchActive = false
+        }
+        if item == selectionID, !items.isEmpty, !showPeopleGallery, !wasSearching {
+            return
+        }
+
+        if pushHistory {
+            if historyIndex >= 0, historyIndex < history.count - 1 {
+                history.removeSubrange((historyIndex + 1)...)
+            }
+            if history.last != item {
+                history.append(item)
+            }
+            historyIndex = history.count - 1
+        }
+
+        selectionID = item
+        selection = []
+        lastSelectedKey = nil
+        searchTask?.cancel()
+
+        switch item {
+        case .people:
+            showPeopleGallery = true
+            screenTitle = "人物"
+            currentScope = .timeline(space: .personal)
+            items = []
+            totalCount = nil
+            Task {
+                if people.isEmpty, let service {
+                    people = (try? await service.fetchPeople(space: .personal)) ?? []
+                }
+            }
+        case .timeline:
+            configureScope(.timeline(space: .personal), title: "时间线")
+        case .sharedSpace:
+            configureScope(.timeline(space: .team), title: "共享空间")
+        case .favorites:
+            configureScope(.favorites(space: .personal), title: "收藏")
+        case .recentlyAdded:
+            configureScope(.recentlyAdded(space: .personal), title: "最近添加")
+        case .media(let kind):
+            configureScope(.media(kind: kind, space: .personal), title: kind.displayName)
+        case .album(let id, let name):
+            configureScope(.album(id: id, name: name), title: name)
+        case .folder(let id, let name):
+            configureScope(.folder(id: id, name: name, space: .personal), title: name)
+        case .person(let id, let name):
+            configureScope(.person(id: id, name: name, space: .personal), title: name)
+        }
+    }
+
+    private func configureScope(_ scope: LibraryScope, title: String) {
+        showPeopleGallery = false
+        currentScope = scope
+        screenTitle = title
+        totalCount = nil
+        Task { await loadPage(reset: true) }
+    }
+
+    func goBack() {
+        guard canGoBack else { return }
+        historyIndex -= 1
+        select(history[historyIndex], pushHistory: false)
+    }
+
+    func goForward() {
+        guard canGoForward else { return }
+        historyIndex += 1
+        select(history[historyIndex], pushHistory: false)
+    }
+
+    func openPerson(_ person: PhotoPerson) {
+        select(.person(id: person.id, name: person.displayName))
+    }
+
+    func openAlbum(_ album: PhotoAlbum) {
+        select(.album(id: album.id, name: album.name))
+    }
+
+    // MARK: - Loading
+
+    func loadPage(reset: Bool) async {
+        guard let service, !showPeopleGallery else { return }
+        if reset {
+            loadGeneration += 1
+            let generation = loadGeneration
+            isLoading = true
+            errorMessage = nil
+            hasMore = false
+            selection = []
+            lastSelectedKey = nil
+            let scope = currentScope
+            do {
+                let page = try await service.fetchItems(scope: scope, offset: 0, limit: pageSize)
+                guard generation == loadGeneration else { return }
+                items = page.items
+                totalCount = page.total ?? page.items.count
+                hasMore = page.hasMore
+                if case .search = scope {
+                    screenTitle = "搜索"
+                }
+                isLoading = false
+                prefetchThumbnails()
+            } catch {
+                guard generation == loadGeneration else { return }
+                items = []
+                totalCount = 0
+                hasMore = false
+                isLoading = false
+                errorMessage = error.localizedDescription
+            }
+        } else {
+            await loadMore()
+        }
+    }
+
+    func loadMore() async {
+        guard let service, hasMore, !isLoadingMore, !isLoading else { return }
+        let generation = loadGeneration
+        isLoadingMore = true
+        let scope = currentScope
+        let offset = items.count
+        do {
+            let page = try await service.fetchItems(scope: scope, offset: offset, limit: pageSize)
+            guard generation == loadGeneration else { return }
+            let existing = Set(items.map(\.stableKey))
+            items.append(contentsOf: page.items.filter { !existing.contains($0.stableKey) })
+            if let total = page.total { totalCount = total }
+            hasMore = page.hasMore
+            prefetchThumbnails()
+        } catch {
+            guard generation == loadGeneration else { return }
+            hasMore = false
+        }
+        isLoadingMore = false
+    }
+
+    func refresh() {
+        Task {
+            await loadCatalogs()
+            if let service, let ids = try? await service.favoriteIDs() {
+                favorites = ids
+            }
+            await loadPage(reset: true)
+            refreshCacheUsage()
+            showToast("已刷新")
+        }
+    }
+
+    private func prefetchThumbnails() {
+        store?.prefetch(Array(items.suffix(60)), size: .medium)
+    }
+
+    // MARK: - Search
+
+    func requestSearchFocus() {
+        searchFocusToken += 1
+    }
+
+    func searchTextChanged() {
+        searchTask?.cancel()
+        let keyword = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if keyword.isEmpty {
+            if isSearchActive {
+                isSearchActive = false
+                screenTitle = showPeopleGallery ? "人物" : currentScope.title
+                Task { await loadPage(reset: true) }
+            }
+            return
+        }
+        searchTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 320_000_000)
+            guard !Task.isCancelled else { return }
+            await self?.performSearch(keyword)
+        }
+    }
+
+    func submitSearch() {
+        searchTask?.cancel()
+        let keyword = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !keyword.isEmpty else { return }
+        Task { await performSearch(keyword) }
+    }
+
+    func cancelSearch() {
+        searchTask?.cancel()
+        guard isSearchActive || !searchText.isEmpty else { return }
+        searchText = ""
+        isSearchActive = false
+        screenTitle = showPeopleGallery ? "人物" : currentScope.title
+        Task { await loadPage(reset: true) }
+    }
+
+    private func performSearch(_ keyword: String) async {
+        guard let service else { return }
+        loadGeneration += 1
+        let generation = loadGeneration
+        isSearchActive = true
+        isLoading = true
+        errorMessage = nil
+        selection = []
+        lastSelectedKey = nil
+        do {
+            let page = try await service.searchItems(keyword: keyword, offset: 0, limit: pageSize)
+            guard generation == loadGeneration else { return }
+            items = page.items
+            totalCount = page.total ?? page.items.count
+            hasMore = page.hasMore
+            screenTitle = "搜索"
+            isLoading = false
+            prefetchThumbnails()
+        } catch {
+            guard generation == loadGeneration else { return }
+            items = []
+            totalCount = 0
+            hasMore = false
+            isLoading = false
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    // MARK: - Selection
+
+    func handleTap(_ item: PhotoItem, modifiers: NSEvent.ModifierFlags) {
+        let key = item.stableKey
+        if modifiers.contains(.shift),
+           let anchor = lastSelectedKey,
+           let start = items.firstIndex(where: { $0.stableKey == anchor }),
+           let end = items.firstIndex(where: { $0.stableKey == key }) {
+            let range = start <= end ? start...end : end...start
+            selection = Set(items[range].map(\.stableKey))
+        } else if modifiers.contains(.command) {
+            if selection.contains(key) { selection.remove(key) } else { selection.insert(key) }
+        } else {
+            selection = [key]
+        }
+        lastSelectedKey = key
+        if selection.count == 1, singleSelectedItem == nil {
+            inspectorVisible = false
+        }
+    }
+
+    func toggleSelection(_ item: PhotoItem) {
+        let key = item.stableKey
+        if selection.contains(key) {
+            selection.remove(key)
+        } else {
+            selection.insert(key)
+        }
+        lastSelectedKey = key
+    }
+
+    func clearSelection() {
+        selection = []
+        lastSelectedKey = nil
+    }
+
+    func selectOnly(_ item: PhotoItem) {
+        selection = [item.stableKey]
+        lastSelectedKey = item.stableKey
+    }
+
+    func inspect(_ item: PhotoItem) {
+        selectOnly(item)
+        inspectorVisible = true
+    }
+
+    func inspectSelection() {
+        guard !selection.isEmpty else {
+            showToast("请选择项目")
+            return
+        }
+        inspectorVisible = true
+    }
+
+    func selectAll() {
+        selection = Set(items.map(\.stableKey))
+    }
+
+    // MARK: - Favorites
+
+    func isFavorite(_ item: PhotoItem) -> Bool {
+        item.space == .personal && favorites.contains(item.id)
+    }
+
+    func toggleFavorite(_ item: PhotoItem) {
+        guard item.space == .personal else {
+            showToast("共享空间的收藏需要在 NAS 中管理")
+            return
+        }
+        guard let service else { return }
+        let target = !favorites.contains(item.id)
+        if target { favorites.insert(item.id) } else { favorites.remove(item.id) }
+        Task {
+            do {
+                try await service.setFavorite(itemID: item.id, favorite: target)
+                if case .favorites = currentScope, !target {
+                    await loadPage(reset: true)
+                }
+            } catch {
+                if target { favorites.remove(item.id) } else { favorites.insert(item.id) }
+                errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    func favoriteSelected() {
+        let selected = selectedItems.filter { $0.space == .personal }
+        guard !selected.isEmpty, let service else {
+            showToast("请选择个人空间中的照片")
+            return
+        }
+        let allFavorite = selected.allSatisfy { favorites.contains($0.id) }
+        let target = !allFavorite
+        for item in selected {
+            if target { favorites.insert(item.id) } else { favorites.remove(item.id) }
+        }
+        Task {
+            for item in selected {
+                do {
+                    try await service.setFavorite(itemID: item.id, favorite: target)
+                } catch {
+                    for item in selected {
+                        if target { favorites.remove(item.id) } else { favorites.insert(item.id) }
+                    }
+                    errorMessage = error.localizedDescription
+                    return
+                }
+            }
+            showToast(target ? "已收藏 \(selected.count) 项" : "已取消收藏")
+            if case .favorites = currentScope {
+                await loadPage(reset: true)
+            }
+        }
+    }
+
+    // MARK: - Album/person covers
+
+    func coverImage(for album: PhotoAlbum) async -> NSImage? {
+        if let image = albumCovers[album.id] { return image }
+        guard let service, let store else { return nil }
+        guard let first = try? await service.albumCover(for: album) else { return nil }
+        guard let image = await store.image(for: first, size: .small) else { return nil }
+        albumCovers[album.id] = image
+        return image
+    }
+
+    func coverImage(for person: PhotoPerson) async -> NSImage? {
+        if let image = personCovers[person.id] { return image }
+        guard let service, let store else { return nil }
+        let item: PhotoItem?
+        if let cover = person.cover {
+            item = cover
+        } else {
+            item = try? await service.fetchItems(
+                scope: .person(id: person.id, name: person.displayName, space: .personal),
+                offset: 0, limit: 1
+            ).items.first
+        }
+        guard let item, let image = await store.image(for: item, size: .small) else { return nil }
+        personCovers[person.id] = image
+        return image
+    }
+
+    // MARK: - Viewer
+
+    func openViewer(_ item: PhotoItem) {
+        guard let index = items.firstIndex(where: { $0.stableKey == item.stableKey }) else { return }
+        selection = [item.stableKey]
+        lastSelectedKey = item.stableKey
+        viewer = ViewerSession(items: items, index: index)
+        viewerInfoVisible = false
+        viewerRequestToken += 1
+    }
+
+    func openViewerForSelection() {
+        if let item = singleSelectedItem {
+            openViewer(item)
+        } else if let first = selectedItems.first {
+            openViewer(first)
+        } else {
+            showToast("请选择一张照片")
+        }
+    }
+
+    func viewerNext() {
+        guard var session = viewer else { return }
+        guard session.index + 1 < session.items.count else {
+            if hasMore {
+                Task {
+                    await loadMore()
+                    if var updated = viewer {
+                        updated.items = items
+                        viewer = updated
+                    }
+                }
+            }
+            return
+        }
+        session.index += 1
+        viewer = session
+        if let item = session.current {
+            selection = [item.stableKey]
+            lastSelectedKey = item.stableKey
+        }
+    }
+
+    func viewerPrevious() {
+        guard var session = viewer, session.index > 0 else { return }
+        session.index -= 1
+        viewer = session
+        if let item = session.current {
+            selection = [item.stableKey]
+            lastSelectedKey = item.stableKey
+        }
+    }
+
+    func showViewerItem(_ item: PhotoItem) {
+        guard var session = viewer,
+              let index = session.items.firstIndex(where: { $0.stableKey == item.stableKey }) else { return }
+        session.index = index
+        viewer = session
+    }
+
+    func closeViewer() {
+        viewer = nil
+    }
+
+    func toggleViewerFavorite() {
+        guard let item = viewerItem else { return }
+        toggleFavorite(item)
+    }
+
+    // MARK: - Export
+
+    func exportSelected() {
+        var itemsToExport = selectedItems
+        if itemsToExport.isEmpty, let viewerItem {
+            itemsToExport = [viewerItem]
+        }
+        guard !itemsToExport.isEmpty else {
+            showToast("请选择要导出的项目")
+            return
+        }
+        guard let service else { return }
+
+        if itemsToExport.count == 1, let item = itemsToExport.first {
+            let panel = NSSavePanel()
+            panel.title = "导出照片"
+            panel.prompt = "导出"
+            panel.canCreateDirectories = true
+            panel.nameFieldStringValue = exportFilename(for: item)
+            guard panel.runModal() == .OK, let url = panel.url else { return }
+            Task {
+                do {
+                    let data = try await service.originalData(for: item)
+                    try data.write(to: url, options: .atomic)
+                    showToast("已导出 \(item.filename)")
+                } catch {
+                    errorMessage = error.localizedDescription
+                }
+            }
+        } else {
+            let panel = NSOpenPanel()
+            panel.title = "选择导出位置"
+            panel.prompt = "导出到这里"
+            panel.canChooseFiles = false
+            panel.canChooseDirectories = true
+            panel.canCreateDirectories = true
+            panel.allowsMultipleSelection = false
+            guard panel.runModal() == .OK, let directory = panel.url else { return }
+            showToast("正在导出 \(itemsToExport.count) 项…")
+            Task {
+                var succeeded = 0
+                var failed = 0
+                for item in itemsToExport {
+                    do {
+                        let data = try await service.originalData(for: item)
+                        let url = uniqueURL(in: directory, filename: exportFilename(for: item))
+                        try data.write(to: url, options: .atomic)
+                        succeeded += 1
+                    } catch {
+                        failed += 1
+                    }
+                }
+                if failed == 0 {
+                    showToast("已导出 \(succeeded) 项")
+                } else {
+                    showToast("已导出 \(succeeded) 项，\(failed) 项失败")
+                }
+            }
+        }
+    }
+
+    private func exportFilename(for item: PhotoItem) -> String {
+        let base = item.baseName.replacingOccurrences(of: "/", with: "-")
+        if isDemo {
+            return base + (item.isVideo ? "_poster.jpg" : ".jpg")
+        }
+        return item.filename
+    }
+
+    private func uniqueURL(in directory: URL, filename: String) -> URL {
+        let fileManager = FileManager.default
+        var candidate = directory.appendingPathComponent(filename)
+        guard fileManager.fileExists(atPath: candidate.path) else { return candidate }
+        let base = (filename as NSString).deletingPathExtension
+        let ext = (filename as NSString).pathExtension
+        var index = 2
+        while fileManager.fileExists(atPath: candidate.path) {
+            let name = ext.isEmpty ? "\(base) (\(index))" : "\(base) (\(index)).\(ext)"
+            candidate = directory.appendingPathComponent(name)
+            index += 1
+        }
+        return candidate
+    }
+
+    func copyFilenames() {
+        let selected = selectedItems.isEmpty ? [viewerItem].compactMap { $0 } : selectedItems
+        guard !selected.isEmpty else { return }
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(selected.map(\.filename).joined(separator: "\n"), forType: .string)
+        showToast(selected.count == 1 ? "已复制文件名" : "已复制 \(selected.count) 个文件名")
+    }
+
+    // MARK: - Cache
+
+    func refreshCacheUsage() {
+        cacheUsage = store?.diskUsageBytes() ?? 0
+    }
+
+    func clearCache() {
+        store?.clearAll()
+        cacheUsage = 0
+        showToast("缩略图缓存已清除")
+    }
+
+    // MARK: - Toast & errors
+
+    func showToast(_ message: String) {
+        toast = message
+        toastTask?.cancel()
+        toastTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 2_400_000_000)
+            guard !Task.isCancelled else { return }
+            self?.toast = nil
+        }
+    }
+
+    func dismissError() {
+        errorMessage = nil
+    }
+
+    func setGroupMode(_ mode: GroupMode) {
+        groupMode = mode
+    }
+
+    func zoomIn() {
+        zoom = min(1, zoom + 0.12)
+    }
+
+    func zoomOut() {
+        zoom = max(0, zoom - 0.12)
+    }
+
+    func resetZoom() {
+        zoom = 0.28
+    }
+}

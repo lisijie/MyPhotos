@@ -1,0 +1,7 @@
+.build/
+.build*/
+build/
+.tmp/
+Resources/AppIcon.iconset/
+.DS_Store
+*.xcuserstate

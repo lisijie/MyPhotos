@@ -1,0 +1,951 @@
+import Foundation
+
+/// Live Synology Photos client. Talks to the unofficial `SYNO.Foto.*` and
+/// `SYNO.FotoTeam.*` web APIs exposed by DSM 7 / Synology Photos.
+public actor SynologyService: PhotoLibraryService {
+
+    // MARK: - Configuration
+
+    public struct Configuration: Sendable {
+        public var server: URL
+        public var username: String
+        public var password: String
+        public var allowSelfSigned: Bool
+
+        public init(server: URL, username: String, password: String, allowSelfSigned: Bool) {
+            self.server = server
+            self.username = username
+            self.password = password
+            self.allowSelfSigned = allowSelfSigned
+        }
+    }
+
+    public nonisolated let accountTitle: String
+    public nonisolated let isDemo: Bool = false
+    public nonisolated let baseURL: URL
+    public nonisolated let username: String
+
+    private let password: String
+    private let allowSelfSigned: Bool
+    private let namespace: String
+    private let roots: [URL]
+    private let session: URLSession
+    private let decoder = JSONDecoder.synology()
+
+    private var photoRoot: URL?
+    private var sid: String?
+    private var synoToken: String?
+    private var loginTask: Task<Void, Error>?
+    private var favoriteCache: Set<Int>?
+    private var favoritesAPIAvailable = true
+
+    // MARK: - Init
+
+    public init(configuration: Configuration) throws {
+        let normalized = try Self.normalizedBaseURL(configuration.server)
+        self.baseURL = normalized
+        self.username = configuration.username
+        self.password = configuration.password
+        self.allowSelfSigned = configuration.allowSelfSigned
+        self.accountTitle = "\(configuration.username) · \(normalized.host ?? "")"
+        self.namespace = "live-\(normalized.host ?? "nas")-\(configuration.username)"
+
+        var candidateRoots: [URL] = []
+        let base = normalized.appendingPathComponent("webapi")
+        candidateRoots.append(base)
+        candidateRoots.append(normalized.appendingPathComponent("photo/webapi"))
+        var seen = Set<String>()
+        self.roots = candidateRoots.filter { seen.insert($0.absoluteString).inserted }
+
+        let sessionConfiguration = URLSessionConfiguration.ephemeral
+        sessionConfiguration.timeoutIntervalForRequest = 45
+        sessionConfiguration.timeoutIntervalForResource = 300
+        sessionConfiguration.httpShouldSetCookies = false
+        sessionConfiguration.httpCookieStorage = nil
+        sessionConfiguration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        sessionConfiguration.urlCache = nil
+        if !configuration.allowSelfSigned {
+            sessionConfiguration.tlsMinimumSupportedProtocolVersion = .TLSv12
+        }
+        let delegate = SynologyTrustDelegate(
+            allowSelfSigned: configuration.allowSelfSigned,
+            host: normalized.host
+        )
+        self.session = URLSession(configuration: sessionConfiguration, delegate: delegate, delegateQueue: nil)
+    }
+
+    // MARK: - URL normalization
+
+    public static func normalizedBaseURL(_ raw: URL) throws -> URL {
+        var string = raw.absoluteString.trimmingCharacters(in: .whitespacesAndNewlines)
+        if string.isEmpty { throw SynologyAuthError.invalidServer }
+        if !string.contains("://") { string = "https://" + string }
+        guard var components = URLComponents(string: string),
+              let host = components.host, !host.isEmpty else {
+            throw SynologyAuthError.invalidServer
+        }
+        var path = components.path
+        while path.hasSuffix("/") { path.removeLast() }
+        for suffix in ["/webapi", "/photo"] where path.hasSuffix(suffix) {
+            path.removeLast(suffix.count)
+        }
+        components.path = path
+        components.query = nil
+        components.fragment = nil
+        components.scheme = (components.scheme ?? "https").lowercased()
+        guard let url = components.url else { throw SynologyAuthError.invalidServer }
+        return url
+    }
+
+    /// Convenience used by the login form.
+    public static func normalizedBaseURL(from string: String) throws -> URL {
+        var value = string.trimmingCharacters(in: .whitespacesAndNewlines)
+        if value.isEmpty { throw SynologyAuthError.invalidServer }
+        if !value.contains("://") { value = "https://" + value }
+        guard let url = URL(string: value) else { throw SynologyAuthError.invalidServer }
+        return try normalizedBaseURL(url)
+    }
+
+    // MARK: - Authentication
+
+    public func authenticate(otpCode: String? = nil) async throws {
+        if otpCode == nil, sid != nil, photoRoot != nil { return }
+        if otpCode == nil, let existing = loginTask {
+            try await existing.value
+            return
+        }
+        let task = Task { try await self.performLogin(otpCode: otpCode) }
+        loginTask = task
+        do {
+            try await task.value
+            loginTask = nil
+        } catch {
+            loginTask = nil
+            throw error
+        }
+    }
+
+    private func ensureLoggedIn() async throws {
+        if sid != nil, photoRoot != nil { return }
+        try await authenticate()
+        guard sid != nil else { throw SynologyAuthError.notConnected }
+    }
+
+    private func performLogin(otpCode: String?) async throws {
+        sid = nil
+        synoToken = nil
+        photoRoot = nil
+        favoriteCache = nil
+
+        var lastError: Error = SynologyAuthError.invalidServer
+        for root in roots {
+            let authURL = root.appendingPathComponent("auth.cgi")
+            var params: [String: String] = [
+                "api": "SYNO.API.Auth",
+                "version": "6",
+                "method": "login",
+                "account": username,
+                "passwd": password,
+                "session": "webui",
+                "format": "cookie",
+                "enable_syno_token": "yes",
+                "client": "browser",
+            ]
+            if let otpCode, !otpCode.isEmpty {
+                params["otp_code"] = otpCode
+            }
+
+            do {
+                let data = try await post(authURL, params: params, authorized: false)
+                let envelope: LoginEnvelope
+                do {
+                    envelope = try decoder.decode(LoginEnvelope.self, from: data)
+                } catch {
+                    lastError = SynologyAuthError.invalidServer
+                    continue
+                }
+
+                if envelope.success == true, let payload = envelope.data,
+                   let sid = payload.sid, !sid.isEmpty {
+                    self.sid = sid
+                    self.synoToken = payload.synotoken
+                    if await probe(root: root) {
+                        photoRoot = root
+                    } else {
+                        for candidate in roots where candidate != root {
+                            if await probe(root: candidate) {
+                                photoRoot = candidate
+                                break
+                            }
+                        }
+                    }
+                    if photoRoot == nil { photoRoot = root }
+                    favoritesAPIAvailable = true
+                    return
+                }
+
+                let code = envelope.error?.code ?? -1
+                switch code {
+                case 400:
+                    throw SynologyAuthError.invalidCredentials
+                case 401, 402:
+                    throw SynologyAuthError.accountDisabled
+                case 403, 404:
+                    if let otpCode, !otpCode.isEmpty {
+                        throw SynologyAuthError.otpInvalid
+                    }
+                    throw SynologyAuthError.otpRequired
+                case 407:
+                    throw SynologyAuthError.ipBlocked
+                default:
+                    throw SynologyAuthError.server(
+                        code: code,
+                        message: DSMServerError(code: code, api: "SYNO.API.Auth").localizedDescription
+                    )
+                }
+            } catch let error as SynologyAuthError {
+                switch error {
+                case .invalidCredentials, .otpRequired, .otpInvalid, .accountDisabled, .ipBlocked:
+                    throw error
+                default:
+                    lastError = error
+                    continue
+                }
+            } catch {
+                lastError = error
+                continue
+            }
+        }
+
+        if let authError = lastError as? SynologyAuthError { throw authError }
+        throw SynologyAuthError.network(lastError.localizedDescription)
+    }
+
+    private func probe(root: URL) async -> Bool {
+        let params: [String: String] = [
+            "api": "SYNO.Foto.Browse.Item",
+            "version": "1",
+            "method": "list",
+            "offset": "0",
+            "limit": "1",
+            "additional": "[\"thumbnail\"]",
+        ]
+        do {
+            let data = try await post(root.appendingPathComponent("entry.cgi"),
+                                      params: params, authorized: true)
+            let envelope = try decoder.decode(SuccessEnvelope.self, from: data)
+            if envelope.success == true { return true }
+            if let code = envelope.error?.code, [102, 103, 104, 105].contains(code) {
+                // 105 (permission) still means the Photos API lives at this
+                // root, which is all the probe needs to know.
+                return code == 105
+            }
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    public func signOut() async {
+        guard let root = photoRoot ?? roots.first else { return }
+        let params = [
+            "api": "SYNO.API.Auth",
+            "version": "6",
+            "method": "logout",
+            "session": "webui",
+        ]
+        _ = try? await post(root.appendingPathComponent("auth.cgi"),
+                            params: params, authorized: true)
+        sid = nil
+        synoToken = nil
+        photoRoot = nil
+        favoriteCache = nil
+    }
+
+    // MARK: - Browsing
+
+    public func fetchItems(scope: LibraryScope, offset: Int, limit: Int) async throws -> ItemPage {
+        try await ensureLoggedIn()
+        switch scope {
+        case .timeline(let space):
+            return try await listPage(
+                api: "\(space.apiPrefix).Browse.Item", space: space,
+                params: [:], offset: offset, limit: limit
+            )
+        case .album(let id, _):
+            return try await listPage(
+                api: "SYNO.Foto.Browse.Item", space: .personal,
+                params: ["id": String(id), "sort_by": "takentime", "sort_direction": "desc"],
+                offset: offset, limit: limit
+            )
+        case .folder(let id, _, let space):
+            return try await listPage(
+                api: "\(space.apiPrefix).Browse.Item", space: space,
+                params: ["folder_id": String(id), "sort_by": "takentime", "sort_direction": "desc"],
+                offset: offset, limit: limit
+            )
+        case .person(let id, _, let space):
+            return try await listPage(
+                api: "\(space.apiPrefix).Browse.Item", space: space,
+                params: ["person_id": String(id)],
+                offset: offset, limit: limit
+            )
+        case .media(let kind, let space):
+            return try await listPage(
+                api: "\(space.apiPrefix).Browse.Item", space: space,
+                params: ["type": kind.rawValue],
+                offset: offset, limit: limit
+            )
+        case .favorites(let space):
+            return try await favoritesPage(space: space, offset: offset, limit: limit)
+        case .recentlyAdded(let space):
+            return try await recentlyAddedPage(space: space, offset: offset, limit: limit)
+        case .search(let keyword):
+            return try await searchItems(keyword: keyword, offset: offset, limit: limit)
+        }
+    }
+
+    public func fetchAlbums() async throws -> [PhotoAlbum] {
+        try await ensureLoggedIn()
+        let payload: AlbumListPayload = try await apiData(
+            api: "SYNO.Foto.Browse.Album", method: "list",
+            params: ["offset": "0", "limit": "500", "sort_by": "name", "sort_direction": "asc"]
+        )
+        return payload.list ?? []
+    }
+
+    public func fetchFolders(parentID: Int?, space: PhotoSpace) async throws -> [PhotoFolder] {
+        try await ensureLoggedIn()
+        let api = "\(space.apiPrefix).Browse.Folder"
+        var payload: FolderListPayload
+        if let parentID {
+            payload = try await apiData(
+                api: api, method: "list",
+                params: ["offset": "0", "limit": "500", "id": String(parentID),
+                         "sort_by": "name", "sort_direction": "asc"]
+            )
+        } else {
+            do {
+                payload = try await apiData(
+                    api: api, method: "list_parents",
+                    params: ["offset": "0", "limit": "500"]
+                )
+            } catch let error as DSMServerError where error.code == 103 {
+                payload = try await apiData(
+                    api: api, method: "list",
+                    params: ["offset": "0", "limit": "500", "id": "0"]
+                )
+            }
+        }
+        return (payload.list ?? []).map {
+            var folder = $0
+            folder.space = space
+            return folder
+        }
+    }
+
+    public func fetchPeople(space: PhotoSpace) async throws -> [PhotoPerson] {
+        try await ensureLoggedIn()
+        do {
+            let payload: PersonListPayload = try await apiData(
+                api: "\(space.apiPrefix).Browse.Person", method: "list",
+                params: ["offset": "0", "limit": "500"]
+            )
+            return payload.list ?? []
+        } catch let error as DSMServerError where [102, 103, 105].contains(error.code) {
+            return []
+        }
+    }
+
+    public func searchItems(keyword: String, offset: Int, limit: Int) async throws -> ItemPage {
+        try await ensureLoggedIn()
+        let trimmed = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return ItemPage(items: [], total: 0, hasMore: false, offset: offset)
+        }
+        func perform(_ term: String) async throws -> ItemListPayload {
+            try await apiData(
+                api: "SYNO.Foto.Search.Search", method: "list_item",
+                params: [
+                    "offset": String(offset), "limit": String(limit),
+                    "keyword": term, "additional": Self.additionalJSON,
+                ]
+            )
+        }
+        do {
+            var payload = try await perform("\"\(trimmed)\"")
+            if (payload.list ?? []).isEmpty && !trimmed.isEmpty {
+                payload = try await perform(trimmed)
+            }
+            let items = decorate(payload.list ?? [], space: .personal)
+            let total = payload.total
+            let hasMore = total.map { offset + items.count < $0 } ?? (items.count >= limit)
+            return ItemPage(items: items, total: total, hasMore: hasMore, offset: offset)
+        } catch let error as DSMServerError where [102, 103].contains(error.code) {
+            throw PhotoLibraryError.unsupported("搜索")
+        }
+    }
+
+    // MARK: - Favorites
+
+    public func favoriteIDs() async throws -> Set<Int> {
+        if let favoriteCache { return favoriteCache }
+        try await ensureLoggedIn()
+        guard favoritesAPIAvailable else { return [] }
+        do {
+            let payload: ItemListPayload = try await apiData(
+                api: "SYNO.Foto.Favorite", method: "list",
+                params: ["offset": "0", "limit": "2000"]
+            )
+            let ids = Set((payload.list ?? []).map(\.id))
+            favoriteCache = ids
+            return ids
+        } catch {
+            favoritesAPIAvailable = false
+            favoriteCache = []
+            return []
+        }
+    }
+
+    public func setFavorite(itemID: Int, favorite: Bool) async throws {
+        try await ensureLoggedIn()
+        try await apiSuccess(
+            api: "SYNO.Foto.Browse.Item", method: "set_favorite",
+            params: ["id": "[\(itemID)]", "favorite": favorite ? "true" : "false"]
+        )
+        var ids = favoriteCache ?? []
+        if favorite { ids.insert(itemID) } else { ids.remove(itemID) }
+        favoriteCache = ids
+    }
+
+    // MARK: - Item listing helpers
+
+    private func listPage(api: String, space: PhotoSpace, params: [String: String],
+                          offset: Int, limit: Int) async throws -> ItemPage {
+        var params = params
+        params["offset"] = String(offset)
+        params["limit"] = String(limit)
+        params["additional"] = Self.additionalJSON
+        let payload: ItemListPayload
+        do {
+            payload = try await apiData(api: api, method: "list", params: params)
+        } catch let error as DSMServerError where error.code == 101 {
+            params["additional"] = Self.minimalAdditionalJSON
+            payload = try await apiData(api: api, method: "list", params: params)
+        }
+        let items = decorate(payload.list ?? [], space: space)
+        let total = payload.total ?? payload.count
+        let hasMore = total.map { offset + items.count < $0 } ?? (items.count >= limit)
+        return ItemPage(items: items, total: total, hasMore: hasMore, offset: offset)
+    }
+
+    private func favoritesPage(space: PhotoSpace, offset: Int, limit: Int) async throws -> ItemPage {
+        let api = space == .personal ? "SYNO.Foto.Favorite" : "SYNO.FotoTeam.Favorite"
+        let payload: ItemListPayload = try await apiData(
+            api: api, method: "list",
+            params: ["offset": String(offset), "limit": String(limit),
+                     "additional": Self.additionalJSON]
+        )
+        var items = decorate(payload.list ?? [], space: space)
+        for index in items.indices { items[index].favorite = true }
+        if space == .personal, favoriteCache == nil {
+            favoriteCache = Set(items.map(\.id))
+        }
+        let total = payload.total ?? payload.count
+        let hasMore = total.map { offset + items.count < $0 } ?? (items.count >= limit)
+        return ItemPage(items: items, total: total, hasMore: hasMore, offset: offset)
+    }
+
+    private func recentlyAddedPage(space: PhotoSpace, offset: Int, limit: Int) async throws -> ItemPage {
+        do {
+            let payload: ItemListPayload = try await apiData(
+                api: "\(space.apiPrefix).Browse.RecentlyAdded", method: "list",
+                params: ["offset": String(offset), "limit": String(limit),
+                         "additional": Self.additionalJSON]
+            )
+            let items = decorate(payload.list ?? [], space: space)
+            let total = payload.total ?? payload.count
+            let hasMore = total.map { offset + items.count < $0 } ?? (items.count >= limit)
+            return ItemPage(items: items, total: total, hasMore: hasMore, offset: offset)
+        } catch {
+            // Older NAS versions expose no usable Recently Added endpoint; use
+            // the timeline ordered by index time instead.
+            let all = try await listPage(
+                api: "\(space.apiPrefix).Browse.Item", space: space,
+                params: [:], offset: 0, limit: 500
+            )
+            let sorted = all.items.sorted {
+                ($0.indexedTime ?? $0.time) > ($1.indexedTime ?? $1.time)
+            }
+            let start = min(offset, sorted.count)
+            let end = min(sorted.count, start + limit)
+            let slice = Array(sorted[start..<end])
+            return ItemPage(items: slice, total: sorted.count,
+                            hasMore: end < sorted.count, offset: offset)
+        }
+    }
+
+    private func decorate(_ items: [PhotoItem], space: PhotoSpace) -> [PhotoItem] {
+        items.map { item in
+            var copy = item
+            copy.space = space
+            copy.cacheNamespace = namespace
+            return copy
+        }
+    }
+
+    // MARK: - Images
+
+    public func thumbnailData(for item: PhotoItem, size: ThumbnailSize) async throws -> Data {
+        try await ensureLoggedIn()
+        guard let sid else { throw SynologyAuthError.notConnected }
+        let api = "\(item.space.apiPrefix).Thumbnail"
+        var params: [String: String] = [
+            "api": api,
+            "version": "1",
+            "method": "get",
+            "id": String(item.id),
+            "type": "unit",
+            "size": size.apiValue,
+            "mode": "download",
+            "_sid": sid,
+        ]
+        if let cacheKey = item.cacheKey { params["cache_key"] = cacheKey }
+        if let synoToken { params["SynoToken"] = synoToken }
+        guard let url = makeGETURL(root: photoRoot ?? roots[0], params: params) else {
+            throw PhotoLibraryError.invalidResponse
+        }
+        return try await getData(url: url, api: api)
+    }
+
+    public func originalData(for item: PhotoItem) async throws -> Data {
+        try await ensureLoggedIn()
+        guard let sid else { throw SynologyAuthError.notConnected }
+        let api = "\(item.space.apiPrefix).Download"
+        var params: [String: String] = [
+            "api": api,
+            "version": "1",
+            "method": "download",
+            "unit_id": "[\(item.id)]",
+            "_sid": sid,
+        ]
+        if let synoToken { params["SynoToken"] = synoToken }
+        guard let url = makeGETURL(root: photoRoot ?? roots[0], params: params) else {
+            throw PhotoLibraryError.invalidResponse
+        }
+        let data = try await getData(url: url, api: api)
+        if ZipExtractor.isZip(data) {
+            return try await Task.detached(priority: .userInitiated) {
+                try ZipExtractor.extractLargestFile(from: data)
+            }.value
+        }
+        return data
+    }
+
+    public func refreshEXIF(for item: PhotoItem) async throws -> PhotoEXIF? {
+        if let exif = item.additional?.exif, !exif.isEmpty { return exif }
+        try await ensureLoggedIn()
+        let data = try await apiRawData(
+            api: "SYNO.Foto.Browse.Item", method: "get_exif",
+            params: ["id": String(item.id)]
+        )
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return nil
+        }
+        var dictionary = (root["data"] as? [String: Any]) ?? root
+        if let exif = dictionary["exif"] as? [String: Any] { dictionary = exif }
+        if let list = dictionary["list"] as? [[String: Any]],
+           let additional = list.first?["additional"] as? [String: Any],
+           let exif = additional["exif"] as? [String: Any] {
+            dictionary = exif
+        }
+        func text(_ key: String) -> String? {
+            if let value = dictionary[key] as? String, !value.isEmpty { return value }
+            if let value = dictionary[key] as? NSNumber { return value.stringValue }
+            return nil
+        }
+        let exif = PhotoEXIF(
+            camera: text("camera"),
+            lens: text("lens"),
+            aperture: text("aperture"),
+            exposureTime: text("exposure_time"),
+            iso: text("iso"),
+            focalLength: text("focal_length"),
+            software: text("software")
+        )
+        return exif.isEmpty ? nil : exif
+    }
+
+    public func videoURL(for item: PhotoItem) async throws -> URL? {
+        guard item.isVideo else { return nil }
+        try await ensureLoggedIn()
+        guard let sid else { throw SynologyAuthError.notConnected }
+        let api = "\(item.space.apiPrefix).Streaming"
+        var params: [String: String] = [
+            "api": api,
+            "version": "1",
+            "method": "streaming",
+            "id": String(item.id),
+            "quality": "original",
+            "_sid": sid,
+        ]
+        if let synoToken { params["SynoToken"] = synoToken }
+        return makeGETURL(root: photoRoot ?? roots[0], params: params)
+    }
+
+    // MARK: - HTTP
+
+    private func makeGETURL(root: URL, params: [String: String]) -> URL? {
+        var components = URLComponents(
+            url: root.appendingPathComponent("entry.cgi"),
+            resolvingAgainstBaseURL: false
+        )
+        components?.queryItems = params
+            .sorted { $0.key < $1.key }
+            .map { URLQueryItem(name: $0.key, value: $0.value) }
+        return components?.url
+    }
+
+    private func applyAuthHeaders(_ request: inout URLRequest) {
+        if let sid {
+            request.setValue("id=\(sid)", forHTTPHeaderField: "Cookie")
+        }
+        if let synoToken {
+            request.setValue(synoToken, forHTTPHeaderField: "X-Syno-Token")
+        }
+        request.setValue("SynoPhotos/1.0 (macOS)", forHTTPHeaderField: "User-Agent")
+        request.setValue("*/*", forHTTPHeaderField: "Accept")
+    }
+
+    private func post(_ url: URL, params: [String: String], authorized: Bool) async throws -> Data {
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/x-www-form-urlencoded; charset=UTF-8",
+                         forHTTPHeaderField: "Content-Type")
+        request.httpBody = Self.formBody(params).data(using: .utf8)
+        if authorized {
+            applyAuthHeaders(&request)
+            request.setValue("application/json, text/plain, */*", forHTTPHeaderField: "Accept")
+        }
+        do {
+            let (data, response) = try await session.data(for: request)
+            guard let http = response as? HTTPURLResponse else {
+                throw SynologyAuthError.network("无法解析服务器响应。")
+            }
+            guard (200..<300).contains(http.statusCode) else {
+                throw SynologyAuthError.http(http.statusCode)
+            }
+            return data
+        } catch let error as SynologyAuthError {
+            throw error
+        } catch {
+            throw SynologyAuthError.network(Self.friendlyNetworkMessage(error))
+        }
+    }
+
+    private func getData(url: URL, api: String) async throws -> Data {
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        applyAuthHeaders(&request)
+        do {
+            let (data, response) = try await session.data(for: request)
+            guard let http = response as? HTTPURLResponse else {
+                throw PhotoLibraryError.invalidResponse
+            }
+            guard (200..<300).contains(http.statusCode) else {
+                throw SynologyAuthError.http(http.statusCode)
+            }
+            if data.first == 0x7B, let code = Self.errorCode(in: data) {
+                throw DSMServerError(code: code, api: api)
+            }
+            guard !data.isEmpty else { throw PhotoLibraryError.invalidResponse }
+            return data
+        } catch let error as DSMServerError {
+            throw error
+        } catch let error as SynologyAuthError {
+            throw error
+        } catch {
+            throw SynologyAuthError.network(Self.friendlyNetworkMessage(error))
+        }
+    }
+
+    // MARK: - JSON envelopes
+
+    private func ensureFreshSession() async throws {
+        sid = nil
+        synoToken = nil
+        photoRoot = nil
+        try await authenticate()
+    }
+
+    private func apiData<T: Decodable>(api: String, method: String,
+                                       params: [String: String] = [:],
+                                       retryAuth: Bool = true) async throws -> T {
+        try await ensureLoggedIn()
+        var all = params
+        all["api"] = api
+        all["method"] = method
+        if all["version"] == nil { all["version"] = "1" }
+        if let synoToken { all["SynoToken"] = synoToken }
+
+        let data = try await post((photoRoot ?? roots[0]).appendingPathComponent("entry.cgi"),
+                                  params: all, authorized: true)
+        let envelope: Envelope<T>
+        do {
+            envelope = try decoder.decode(Envelope<T>.self, from: data)
+        } catch {
+            if let code = Self.errorCode(in: data) {
+                throw DSMServerError(code: code, api: api)
+            }
+            throw PhotoLibraryError.invalidResponse
+        }
+
+        if envelope.success == true {
+            if let payload = envelope.data { return payload }
+            if let empty = EmptyPayload() as? T { return empty }
+            if let code = envelope.error?.code {
+                throw DSMServerError(code: code, api: api)
+            }
+            throw PhotoLibraryError.invalidResponse
+        }
+
+        let code = envelope.error?.code ?? -1
+        if retryAuth, [106, 107, 119].contains(code) {
+            try await ensureFreshSession()
+            return try await apiData(api: api, method: method, params: params, retryAuth: false)
+        }
+        throw DSMServerError(code: code, api: api)
+    }
+
+    private func apiSuccess(api: String, method: String,
+                            params: [String: String] = [:], retryAuth: Bool = true) async throws {
+        try await ensureLoggedIn()
+        var all = params
+        all["api"] = api
+        all["method"] = method
+        if all["version"] == nil { all["version"] = "1" }
+        if let synoToken { all["SynoToken"] = synoToken }
+        let data = try await post((photoRoot ?? roots[0]).appendingPathComponent("entry.cgi"),
+                                  params: all, authorized: true)
+        let envelope = try decoder.decode(SuccessEnvelope.self, from: data)
+        guard envelope.success == true else {
+            let code = envelope.error?.code ?? -1
+            if retryAuth, [106, 107, 119].contains(code) {
+                try await ensureFreshSession()
+                return try await apiSuccess(api: api, method: method, params: params, retryAuth: false)
+            }
+            throw DSMServerError(code: code, api: api)
+        }
+    }
+
+    private func apiRawData(api: String, method: String,
+                            params: [String: String] = [:], retryAuth: Bool = true) async throws -> Data {
+        try await ensureLoggedIn()
+        var all = params
+        all["api"] = api
+        all["method"] = method
+        if all["version"] == nil { all["version"] = "1" }
+        if let synoToken { all["SynoToken"] = synoToken }
+        let data = try await post((photoRoot ?? roots[0]).appendingPathComponent("entry.cgi"),
+                                  params: all, authorized: true)
+        if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            let success = (json["success"] as? Bool) ?? ((json["success"] as? NSNumber)?.boolValue ?? false)
+            if !success {
+                let code = ((json["error"] as? [String: Any])?["code"] as? NSNumber)?.intValue ?? -1
+                if retryAuth, [106, 107, 119].contains(code) {
+                    try await ensureFreshSession()
+                    return try await apiRawData(api: api, method: method, params: params, retryAuth: false)
+                }
+                throw DSMServerError(code: code, api: api)
+            }
+        }
+        return data
+    }
+
+    // MARK: - Helpers
+
+    private static func formBody(_ params: [String: String]) -> String {
+        var allowed = CharacterSet.urlQueryAllowed
+        allowed.remove(charactersIn: "&+=")
+        return params.map { key, value in
+            let k = key.addingPercentEncoding(withAllowedCharacters: allowed) ?? key
+            let v = value.addingPercentEncoding(withAllowedCharacters: allowed) ?? value
+            return "\(k)=\(v)"
+        }.joined(separator: "&")
+    }
+
+    private static func errorCode(in data: Data) -> Int? {
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return nil
+        }
+        if let error = object["error"] as? [String: Any],
+           let code = error["code"] as? NSNumber {
+            return code.intValue
+        }
+        return nil
+    }
+
+    private static func friendlyNetworkMessage(_ error: Error) -> String {
+        let nsError = error as NSError
+        if nsError.domain == NSURLErrorDomain {
+            switch nsError.code {
+            case NSURLErrorCannotFindHost:
+                return "找不到服务器地址。"
+            case NSURLErrorCannotConnectToHost:
+                return "无法连接到服务器，请检查端口和网络。"
+            case NSURLErrorServerCertificateUntrusted,
+                 NSURLErrorSecureConnectionFailed:
+                return "HTTPS 证书不受信任。如果 NAS 使用自签名证书，请开启“信任自签名证书”。"
+            case NSURLErrorTimedOut:
+                return "连接超时。"
+            case NSURLErrorNotConnectedToInternet:
+                return "设备未连接网络。"
+            case NSURLErrorCancelled:
+                return "请求已取消。"
+            default:
+                return nsError.localizedDescription
+            }
+        }
+        return error.localizedDescription
+    }
+
+    private static let additionalJSON = "[\"thumbnail\",\"resolution\",\"orientation\",\"exif\",\"tag\",\"description\",\"gps\",\"address\",\"person\",\"video_meta\"]"
+    private static let minimalAdditionalJSON = "[\"thumbnail\",\"resolution\",\"orientation\"]"
+}
+
+// MARK: - Envelope payloads
+
+private struct EmptyPayload: Decodable {}
+
+private struct ErrorPayload: Decodable {
+    let code: Int?
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        code = container.decodeIntIfPresent(forKey: .code)
+    }
+    enum CodingKeys: String, CodingKey { case code }
+}
+
+private struct Envelope<T: Decodable>: Decodable {
+    let success: Bool?
+    let data: T?
+    let error: ErrorPayload?
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        if let bool = try? container.decode(Bool.self, forKey: .success) {
+            success = bool
+        } else if let int = try? container.decode(Int.self, forKey: .success) {
+            success = int != 0
+        } else {
+            success = nil
+        }
+        data = try? container.decodeIfPresent(T.self, forKey: .data)
+        error = try? container.decodeIfPresent(ErrorPayload.self, forKey: .error)
+    }
+
+    enum CodingKeys: String, CodingKey { case success, data, error }
+}
+
+private struct SuccessEnvelope: Decodable {
+    let success: Bool?
+    let error: ErrorPayload?
+}
+
+private struct LoginEnvelope: Decodable {
+    let success: Bool?
+    let data: LoginPayload?
+    let error: ErrorPayload?
+}
+
+private struct LoginPayload: Decodable {
+    let sid: String?
+    let synotoken: String?
+    let did: String?
+}
+
+private struct ItemListPayload: Decodable {
+    let list: [PhotoItem]?
+    let total: Int?
+    let count: Int?
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        list = try? container.decodeIfPresent([PhotoItem].self, forKey: .list)
+        total = container.decodeIntIfPresent(forKey: .total)
+        count = container.decodeIntIfPresent(forKey: .count)
+    }
+
+    enum CodingKeys: String, CodingKey { case list, total, count }
+}
+
+private struct AlbumListPayload: Decodable {
+    let list: [PhotoAlbum]?
+    let total: Int?
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        list = try? container.decodeIfPresent([PhotoAlbum].self, forKey: .list)
+        total = container.decodeIntIfPresent(forKey: .total)
+    }
+
+    enum CodingKeys: String, CodingKey { case list, total }
+}
+
+private struct FolderListPayload: Decodable {
+    let list: [PhotoFolder]?
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        list = try? container.decodeIfPresent([PhotoFolder].self, forKey: .list)
+    }
+
+    enum CodingKeys: String, CodingKey { case list }
+}
+
+private struct PersonListPayload: Decodable {
+    let list: [PhotoPerson]?
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        list = try? container.decodeIfPresent([PhotoPerson].self, forKey: .list)
+    }
+
+    enum CodingKeys: String, CodingKey { case list }
+}
+
+// MARK: - TLS trust
+
+private final class SynologyTrustDelegate: NSObject, URLSessionDelegate, URLSessionTaskDelegate, @unchecked Sendable {
+    private let allowSelfSigned: Bool
+    private let host: String?
+
+    init(allowSelfSigned: Bool, host: String?) {
+        self.allowSelfSigned = allowSelfSigned
+        self.host = host
+    }
+
+    private func handle(_ challenge: URLAuthenticationChallenge,
+                        completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        guard allowSelfSigned,
+              challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
+              challenge.protectionSpace.host == host,
+              let trust = challenge.protectionSpace.serverTrust else {
+            completionHandler(.performDefaultHandling, nil)
+            return
+        }
+        completionHandler(.useCredential, URLCredential(trust: trust))
+    }
+
+    func urlSession(_ session: URLSession,
+                    didReceive challenge: URLAuthenticationChallenge,
+                    completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        handle(challenge, completionHandler: completionHandler)
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    didReceive challenge: URLAuthenticationChallenge,
+                    completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        handle(challenge, completionHandler: completionHandler)
+    }
+}
