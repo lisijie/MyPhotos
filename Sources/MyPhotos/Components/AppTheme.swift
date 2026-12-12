@@ -60,14 +60,12 @@ struct PhotoPlaceholder: View {
     var seed: Int = 0
     var compact = false
 
-    private var hue: Double { Double(abs(seed) % 360) / 360 }
-
     var body: some View {
         ZStack {
             LinearGradient(
                 colors: [
-                    Color(hue: hue, saturation: 0.28, brightness: 0.72),
-                    Color(hue: (hue + 0.08).truncatingRemainder(dividingBy: 1), saturation: 0.42, brightness: 0.42),
+                    Color(nsColor: .controlBackgroundColor),
+                    Color(nsColor: .underPageBackgroundColor),
                 ],
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
@@ -75,7 +73,7 @@ struct PhotoPlaceholder: View {
             if !compact {
                 Image(systemName: "photo")
                     .font(.system(size: 22, weight: .light))
-                    .foregroundStyle(.white.opacity(0.35))
+                    .foregroundStyle(.secondary.opacity(0.45))
             }
         }
     }

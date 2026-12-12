@@ -466,6 +466,37 @@ final class SynologyServiceHTTPTests: XCTestCase {
         XCTAssertEqual(downloadParams["version"], "2")
     }
 
+    func testFoldersUseVersionTwoAndSupportChildren() async throws {
+        var folderVersions: [String] = []
+        var folderMethods: [String] = []
+        MockURLProtocol.handler = { request in
+            let params = MockURLProtocol.queryItems(request)
+            if request.url?.path.hasSuffix("/auth.cgi") == true {
+                return MockURLProtocol.json(self.loginSuccess(), for: request)
+            }
+            if params["api"] == "SYNO.FotoTeam.Browse.Folder" {
+                folderVersions.append(params["version"] ?? "")
+                folderMethods.append(params["method"] ?? "")
+                let list: [[String: Any]] = params["method"] == "list_parents"
+                    ? [["id": 1542, "name": "/2016年", "parent": 1]]
+                    : [["id": 1543, "name": "/2016年/01 月", "parent": 1542]]
+                return MockURLProtocol.json(["success": true, "data": ["list": list]], for: request)
+            }
+            return MockURLProtocol.json(self.listResponse([self.itemJSON(id: 1, filename: "A.JPG")]),
+                                        for: request)
+        }
+
+        let service = try makeService()
+        try await service.authenticate()
+        let roots = try await service.fetchFolders(parentID: nil, space: .team)
+        XCTAssertEqual(roots.first?.displayName, "2016年")
+        let children = try await service.fetchFolders(parentID: 1542, space: .team)
+        XCTAssertEqual(children.first?.displayName, "01 月")
+        XCTAssertEqual(children.first?.parentID, 1542)
+        XCTAssertEqual(folderVersions, ["2", "2"])
+        XCTAssertEqual(folderMethods, ["list_parents", "list"])
+    }
+
     func testFavorites() async throws {
         var favoriteListCalls = 0
         var setFavoriteParams: [String: String] = [:]

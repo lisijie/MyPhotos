@@ -7,6 +7,8 @@ SwiftUI · 界面参考 macOS 照片 App · 直接以共享空间为图库</p>
 
 <p align="center"><img src="docs/screenshots/timeline.png" alt="时间线" /></p>
 
+<p align="center"><img src="docs/screenshots/folder.png" width="900" alt="文件夹与子文件夹" /></p>
+
 MyPhotos 是一个非官方的群晖 NAS 照片客户端。它直接连接 DSM 上的
 Synology Photos Web API，在 Mac 上提供接近系统「照片」App 的浏览、查看与
 导出体验，同时内置一个完全离线的演示图库，方便在没有 NAS 时体验界面。
@@ -27,7 +29,7 @@ Synology Photos Web API，在 Mac 上提供接近系统「照片」App 的浏览
 
 ### 图库浏览（全部来自共享空间）
 - **所有照片**：启动即进入共享空间时间线，按年 / 月 / 日分组，滚动加载更多。
-- **文件夹**：自动展开共享空间文件夹树，保留层级缩进。
+- **文件夹**：侧边栏列出共享空间的第一层文件夹；进入后在顶部显示子文件夹卡片，并同时显示该文件夹直接包含的照片。
 - **人物**：读取共享空间的人脸识别结果（演示模式使用彩色姓名头像）。
 - **收藏、最近添加**、**视频 / 照片 / 实况照片** 媒体类型筛选。
 - **搜索**：在共享空间中按文件名、地点、相机型号与描述搜索，结果按日期分组。
@@ -90,7 +92,7 @@ Synology Photos Web API，在 Mac 上提供接近系统「照片」App 的浏览
 
 - macOS 14 Sonoma 或更高版本。
 - 构建建议使用 Xcode 15+ 与 Swift 5.9+（本项目在 Swift 6.4 / macOS 27 上开发）。
-- NAS 需要 DSM 7.x，并安装、启用了 **Synology Photos** 套件（不兼容旧版 Photo Station）。
+- NAS 需要 DSM 7.x，并安装、启用了 **Synology Photos** 套件（不兼容旧版 Photo Station）。已在 Synology Photos 1.9.1 上验证。
 - 登录账号需要具备访问共享空间的权限。
 - 若启用了两步验证，请准备好身份验证器。
 - 本客户端只读取共享空间；个人空间中的照片不会显示。
@@ -169,7 +171,7 @@ swift scripts/make_icon.swift
 
 ## 测试
 
-`Tests/MyPhotosCoreTests` 包含 40 个 XCTest，覆盖：
+`Tests/MyPhotosCoreTests` 包含 41 个 XCTest，覆盖：
 
 - `PhotoItem` / 文件夹 / 人物 / EXIF / GPS 的容错 JSON 解码；
 - 按年、月、日分组及中文标题；
@@ -222,7 +224,7 @@ Sources/
     Components/                   # 主题、缩略图、元数据、搜索框
 Resources/
   Info.plist, AppIcon.icns
-Tests/MyPhotosCoreTests/        # 40 个单元/HTTP 测试
+Tests/MyPhotosCoreTests/        # 41 个单元/HTTP 测试
 scripts/
   build_app.sh                    # 构建并组装 .app
   make_icon.swift                 # 生成 AppIcon.icns

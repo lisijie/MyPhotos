@@ -335,19 +335,19 @@ public actor SynologyService: PhotoLibraryService {
         if let parentID {
             payload = try await apiData(
                 api: api, method: "list",
-                params: ["offset": "0", "limit": "500", "id": String(parentID),
-                         "sort_by": "name", "sort_direction": "asc"]
+                params: ["version": "2", "offset": "0", "limit": "500",
+                         "id": String(parentID), "sort_by": "name", "sort_direction": "asc"]
             )
         } else {
             do {
                 payload = try await apiData(
                     api: api, method: "list_parents",
-                    params: ["offset": "0", "limit": "500"]
+                    params: ["version": "2", "offset": "0", "limit": "500"]
                 )
             } catch let error as DSMServerError where error.code == 103 {
                 payload = try await apiData(
                     api: api, method: "list",
-                    params: ["offset": "0", "limit": "500", "id": "0"]
+                    params: ["version": "2", "offset": "0", "limit": "500", "id": "0"]
                 )
             }
         }

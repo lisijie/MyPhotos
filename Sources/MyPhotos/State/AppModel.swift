@@ -74,6 +74,8 @@ final class AppModel {
     private(set) var hasMore = false
     private(set) var errorMessage: String?
     private(set) var folderRows: [(folder: PhotoFolder, depth: Int)] = []
+    private(set) var folderChildren: [PhotoFolder] = []
+    private(set) var isLoadingFolderChildren = false
     private(set) var people: [PhotoPerson] = []
     private(set) var favorites: Set<Int> = []
     private(set) var favoritesAvailable = true
@@ -346,6 +348,7 @@ final class AppModel {
         historyIndex = 0
         items = []
         folderRows = []
+        folderChildren = []
         people = []
         favorites = []
         favoritesAvailable = true
@@ -395,40 +398,12 @@ final class AppModel {
         let roots = (try? await foldersTask) ?? []
         people = (try? await peopleTask) ?? []
 
-        await loadFolderTree(roots: roots, service: service, space: .team)
-    }
-
-    private func loadFolderTree(roots: [PhotoFolder], service: any PhotoLibraryService,
-                                space: PhotoSpace) async {
-        var all: [PhotoFolder] = roots
-        var seen = Set(roots.map(\.id))
-        var frontier = roots
-        var depth = 0
-
-        while depth < 4, !frontier.isEmpty, all.count < 400 {
-            let parents = frontier.prefix(60)
-            var next: [PhotoFolder] = []
-            await withTaskGroup(of: [PhotoFolder].self) { group in
-                for parent in parents {
-                    group.addTask {
-                        (try? await service.fetchFolders(parentID: parent.id, space: space)) ?? []
-                    }
-                }
-                for await children in group {
-                    for child in children where !seen.contains(child.id) {
-                        seen.insert(child.id)
-                        next.append(child)
-                    }
-                }
-            }
-            all.append(contentsOf: next)
-            frontier = next
-            depth += 1
-        }
-
-        folderRows = all
-            .map { (folder: $0, depth: max(0, $0.depth)) }
-            .sorted { $0.folder.fullPath.localizedStandardCompare($1.folder.fullPath) == .orderedAscending }
+        // The sidebar is intentionally first-level only. Subfolders are shown
+        // inside the folder's content area, so folders that contain only
+        // subdirectories never look empty.
+        folderRows = roots
+            .sorted { $0.fullPath.localizedStandardCompare($1.fullPath) == .orderedAscending }
+            .map { (folder: $0, depth: 0) }
     }
 
     func replacePeople(_ people: [PhotoPerson]) {
@@ -436,6 +411,11 @@ final class AppModel {
     }
 
     // MARK: - Navigation
+
+    var isFolderScope: Bool {
+        if case .folder = selectionID { return true }
+        return false
+    }
 
     func select(_ item: SidebarItemID, pushHistory: Bool = true) {
         let wasSearching = isSearchActive
@@ -460,6 +440,8 @@ final class AppModel {
         selectionID = item
         selection = []
         lastSelectedKey = nil
+        folderChildren = []
+        isLoadingFolderChildren = false
         searchTask?.cancel()
 
         switch item {
@@ -487,7 +469,9 @@ final class AppModel {
         case .media(let kind):
             configureScope(.media(kind: kind, space: .team), title: kind.displayName)
         case .folder(let id, let name):
+            isLoadingFolderChildren = true
             configureScope(.folder(id: id, name: name, space: .team), title: name)
+            Task { await loadFolderChildren(folderID: id) }
         case .person(let id, let name):
             configureScope(.person(id: id, name: name, space: .team), title: name)
         }
@@ -498,7 +482,23 @@ final class AppModel {
         currentScope = scope
         screenTitle = title
         totalCount = nil
+        folderChildren = []
         Task { await loadPage(reset: true) }
+    }
+
+    private func loadFolderChildren(folderID: Int) async {
+        guard let service else { return }
+        isLoadingFolderChildren = true
+        let children = (try? await service.fetchFolders(parentID: folderID, space: .team)) ?? []
+        // Ignore a stale response after the user has navigated elsewhere.
+        guard case .folder(let currentID, _, _) = currentScope, currentID == folderID else {
+            isLoadingFolderChildren = false
+            return
+        }
+        folderChildren = children.sorted {
+            $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending
+        }
+        isLoadingFolderChildren = false
     }
 
     func goBack() {
@@ -588,6 +588,9 @@ final class AppModel {
                 }
             }
             await loadPage(reset: true)
+            if case .folder(let id, _, _) = currentScope {
+                await loadFolderChildren(folderID: id)
+            }
             refreshCacheUsage()
             showToast("已刷新")
         }
@@ -610,7 +613,12 @@ final class AppModel {
             if isSearchActive {
                 isSearchActive = false
                 screenTitle = showPeopleGallery ? "人物" : currentScope.title
-                Task { await loadPage(reset: true) }
+                Task {
+                    await loadPage(reset: true)
+                    if case .folder(let id, _, _) = currentScope {
+                        await loadFolderChildren(folderID: id)
+                    }
+                }
             }
             return
         }
@@ -642,11 +650,17 @@ final class AppModel {
         searchText = ""
         isSearchActive = false
         screenTitle = showPeopleGallery ? "人物" : currentScope.title
-        Task { await loadPage(reset: true) }
+        Task {
+            await loadPage(reset: true)
+            if case .folder(let id, _, _) = currentScope {
+                await loadFolderChildren(folderID: id)
+            }
+        }
     }
 
     private func performSearch(_ keyword: String) async {
         guard let service else { return }
+        folderChildren = []
         loadGeneration += 1
         let generation = loadGeneration
         isSearchActive = true
