@@ -68,7 +68,7 @@ struct SidebarView: View {
         }
         .listStyle(.sidebar)
         .scrollContentBackground(.hidden)
-        .background(AppTheme.sidebarBackground)
+        .background(AppTheme.windowBackground)
         .navigationSplitViewColumnWidth(min: 196, ideal: 224, max: 300)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             accountFooter
@@ -116,7 +116,7 @@ struct SidebarView: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
         }
-        .background(AppTheme.sidebarBackground)
+        .background(AppTheme.windowBackground)
     }
 }
 
