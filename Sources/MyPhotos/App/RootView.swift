@@ -171,20 +171,6 @@ struct MainLibraryView: View {
                               ? "rectangle.bottomthird.inset.filled" : "rectangle")
                     }
                     .help("显示/隐藏胶片带")
-
-                    Button {
-                        NSApp.keyWindow?.toggleFullScreen(nil)
-                    } label: {
-                        Image(systemName: "arrow.up.left.and.arrow.down.right")
-                    }
-                    .help("全屏")
-
-                    Button {
-                        model.closeViewer()
-                    } label: {
-                        Image(systemName: "xmark")
-                    }
-                    .help("关闭查看器 (Esc)")
                 }
 
                 Menu {
