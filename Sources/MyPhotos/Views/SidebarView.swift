@@ -3,6 +3,7 @@ import MyPhotosCore
 
 struct SidebarView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         List(selection: selectionBinding) {
@@ -68,7 +69,10 @@ struct SidebarView: View {
         }
         .listStyle(.sidebar)
         .scrollContentBackground(.hidden)
-        .background(sidebarBackground)
+        .background {
+            sidebarBackground
+                .ignoresSafeArea(.container, edges: .top)
+        }
         .navigationSplitViewColumnWidth(min: 196, ideal: 224, max: 300)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             accountFooter
@@ -120,10 +124,13 @@ struct SidebarView: View {
     }
 
     private var sidebarBackground: some View {
-        ZStack {
-            Rectangle().fill(.thinMaterial)
-            AppTheme.windowBackground.opacity(0.92)
-        }
+        sidebarTint.opacity(0.94)
+    }
+
+    private var sidebarTint: Color {
+        colorScheme == .dark
+            ? Color(red: 61.0 / 255.0, green: 61.0 / 255.0, blue: 60.0 / 255.0)
+            : AppTheme.windowBackground
     }
 }
 

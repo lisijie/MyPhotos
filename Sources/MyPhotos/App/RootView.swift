@@ -89,8 +89,7 @@ struct MainLibraryView: View {
             .background(AppTheme.windowBackground)
         }
         .navigationSplitViewStyle(.balanced)
-        .toolbarBackground(AppTheme.windowBackground, for: .windowToolbar)
-        .toolbarBackground(.visible, for: .windowToolbar)
+        .toolbarBackground(.hidden, for: .windowToolbar)
         .inspector(isPresented: Binding(
             get: { model.inspectorVisible && !model.isViewerOpen },
             set: { model.setInspectorVisible($0) }
