@@ -36,7 +36,8 @@ public actor DemoService: PhotoLibraryService {
         case .album(let id, _):
             all = library.items(forAlbum: id)
         case .folder(let id, _, let space):
-            all = itemsInSpace(library.items(forFolder: id), space: space)
+            // Folder scopes are direct only; AppModel aggregates descendants.
+            all = itemsInSpace(library.items(forFolder: id, includingChildren: false), space: space)
         case .person(let id, _, let space):
             all = itemsInSpace(library.items(forPerson: id), space: space)
         case .media(let kind, let space):

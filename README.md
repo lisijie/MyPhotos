@@ -7,7 +7,7 @@ SwiftUI · 界面参考 macOS 照片 App · 直接以共享空间为图库</p>
 
 <p align="center"><img src="docs/screenshots/timeline.png" alt="时间线" /></p>
 
-<p align="center"><img src="docs/screenshots/folder.png" width="900" alt="文件夹与子文件夹" /></p>
+<p align="center"><img src="docs/screenshots/folder.png" width="900" alt="左侧文件夹树与递归照片列表" /></p>
 
 MyPhotos 是一个非官方的群晖 NAS 照片客户端。它直接连接 DSM 上的
 Synology Photos Web API，在 Mac 上提供接近系统「照片」App 的浏览、查看与
@@ -29,7 +29,7 @@ Synology Photos Web API，在 Mac 上提供接近系统「照片」App 的浏览
 
 ### 图库浏览（全部来自共享空间）
 - **所有照片**：启动即进入共享空间时间线，按年 / 月 / 日分组，滚动加载更多。
-- **文件夹**：侧边栏列出共享空间的第一层文件夹；进入后在顶部显示子文件夹卡片，并同时显示该文件夹直接包含的照片。
+- **文件夹**：完整文件夹树显示在左侧；点击任意文件夹时，主区域递归列出该文件夹及所有子文件夹中的照片。
 - **人物**：读取共享空间的人脸识别结果（演示模式使用彩色姓名头像）。
 - **收藏、最近添加**、**视频 / 照片 / 实况照片** 媒体类型筛选。
 - **搜索**：在共享空间中按文件名、地点、相机型号与描述搜索，结果按日期分组。

@@ -26,10 +26,9 @@ struct LibraryGridView: View {
                 ScrollViewReader { scrollProxy in
                     ScrollView {
                         Group {
-                            if model.isLoading && model.items.isEmpty && model.folderChildren.isEmpty {
+                            if model.isLoading && model.items.isEmpty {
                                 skeletonGrid(columns: grid, cellWidth: columnWidth)
-                            } else if model.items.isEmpty && model.folderChildren.isEmpty
-                                        && !model.isLoadingFolderChildren {
+                            } else if model.items.isEmpty {
                                 emptyState
                             } else {
                                 contentGrid(columns: grid, cellWidth: columnWidth)
@@ -64,10 +63,6 @@ struct LibraryGridView: View {
     private func contentGrid(columns: [GridItem], cellWidth: CGFloat) -> some View {
         LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
             Color.clear.frame(height: 0).id("top")
-            if model.isFolderScope && !model.isSearchActive
-                && (!model.folderChildren.isEmpty || model.isLoadingFolderChildren) {
-                folderSection
-            }
             ForEach(model.sections) { section in
                 Section {
                     LazyVGrid(columns: columns, spacing: spacing) {
@@ -103,49 +98,6 @@ struct LibraryGridView: View {
                     .padding(.vertical, 22)
             }
         }
-    }
-
-    private var folderSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text("子文件夹")
-                    .font(.system(size: 15, weight: .semibold))
-                if !model.folderChildren.isEmpty {
-                    Text("\(model.folderChildren.count)")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                }
-                if model.isLoadingFolderChildren {
-                    ProgressView().controlSize(.mini)
-                }
-                Spacer()
-            }
-            if model.folderChildren.isEmpty {
-                if model.isLoadingFolderChildren {
-                    Text("正在载入子文件夹…")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                }
-            } else {
-                LazyVGrid(
-                    columns: [GridItem(.adaptive(minimum: 168, maximum: 260), spacing: 10)],
-                    spacing: 10
-                ) {
-                    ForEach(model.folderChildren) { folder in
-                        FolderTile(folder: folder)
-                    }
-                }
-            }
-            if model.items.isEmpty && !model.folderChildren.isEmpty && !model.isLoadingFolderChildren {
-                Text("此文件夹没有直接照片，请选择上面的子文件夹继续浏览。")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .padding(.top, 2)
-            }
-        }
-        .padding(.horizontal, gridPadding)
-        .padding(.top, 14)
-        .padding(.bottom, model.items.isEmpty ? 24 : 10)
     }
 
     private func skeletonGrid(columns: [GridItem], cellWidth: CGFloat) -> some View {
@@ -231,54 +183,6 @@ struct LibraryGridView: View {
         case .favorites: return "在照片上点击心形按钮即可收藏。"
         default: return nil
         }
-    }
-}
-
-struct FolderTile: View {
-    let folder: PhotoFolder
-    @Environment(AppModel.self) private var model
-    @State private var hovered = false
-
-    var body: some View {
-        Button {
-            model.select(.folder(id: folder.id, name: folder.displayName))
-        } label: {
-            HStack(spacing: 9) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(.quaternary)
-                    Image(systemName: "folder.fill")
-                        .font(.system(size: 15, weight: .medium))
-                        .foregroundStyle(.secondary)
-                }
-                .frame(width: 32, height: 30)
-
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(folder.displayName)
-                        .font(.system(size: 12, weight: .medium))
-                        .lineLimit(1)
-                    Text("文件夹")
-                        .font(.system(size: 9))
-                        .foregroundStyle(.tertiary)
-                }
-                Spacer(minLength: 2)
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(.tertiary)
-            }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 7)
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(hovered ? Color.secondary.opacity(0.16) : Color.secondary.opacity(0.08))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(.white.opacity(hovered ? 0.14 : 0.05), lineWidth: 0.5)
-            )
-        }
-        .buttonStyle(.plain)
-        .onHover { hovered = $0 }
     }
 }
 

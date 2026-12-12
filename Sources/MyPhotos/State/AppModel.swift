@@ -74,8 +74,8 @@ final class AppModel {
     private(set) var hasMore = false
     private(set) var errorMessage: String?
     private(set) var folderRows: [(folder: PhotoFolder, depth: Int)] = []
-    private(set) var folderChildren: [PhotoFolder] = []
-    private(set) var isLoadingFolderChildren = false
+    private var folderRoots: [PhotoFolder] = []
+    private var folderChildrenByParent: [Int: [PhotoFolder]] = [:]
     private(set) var people: [PhotoPerson] = []
     private(set) var favorites: Set<Int> = []
     private(set) var favoritesAvailable = true
@@ -348,7 +348,8 @@ final class AppModel {
         historyIndex = 0
         items = []
         folderRows = []
-        folderChildren = []
+        folderRoots = []
+        folderChildrenByParent = [:]
         people = []
         favorites = []
         favoritesAvailable = true
@@ -395,15 +396,54 @@ final class AppModel {
         async let foldersTask = service.fetchFolders(parentID: nil, space: .team)
         async let peopleTask = service.fetchPeople(space: .team)
 
-        let roots = (try? await foldersTask) ?? []
+        let rawRoots = (try? await foldersTask) ?? []
         people = (try? await peopleTask) ?? []
 
-        // The sidebar is intentionally first-level only. Subfolders are shown
-        // inside the folder's content area, so folders that contain only
-        // subdirectories never look empty.
-        folderRows = roots
-            .sorted { $0.fullPath.localizedStandardCompare($1.fullPath) == .orderedAscending }
-            .map { (folder: $0, depth: 0) }
+        // The synthetic "/" root duplicates "所有照片" and would recursively
+        // load the entire library; keep only real first-level folders.
+        folderRoots = rawRoots.filter { $0.name != "/" }
+        folderChildrenByParent = [:]
+        rebuildFolderRows()
+
+        // Show the first level of subfolders in the sidebar without blocking
+        // the timeline. Deeper levels are added when their parent is opened.
+        Task { await preloadFirstLevelFolders(roots: folderRoots, service: service) }
+    }
+
+    private func preloadFirstLevelFolders(roots: [PhotoFolder],
+                                          service: any PhotoLibraryService) async {
+        for root in roots where folderRoots.contains(where: { $0.id == root.id }) {
+            guard let children = try? await service.fetchFolders(parentID: root.id, space: .team),
+                  !children.isEmpty else { continue }
+            folderChildrenByParent[root.id] = children.sorted {
+                $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending
+            }
+            rebuildFolderRows()
+        }
+    }
+
+    private func rebuildFolderRows() {
+        var rows: [(folder: PhotoFolder, depth: Int)] = []
+        var visited = Set<Int>()
+
+        func append(_ folder: PhotoFolder, depth: Int) {
+            guard !visited.contains(folder.id) else { return }
+            visited.insert(folder.id)
+            rows.append((folder, depth))
+            let children = (folderChildrenByParent[folder.id] ?? []).sorted {
+                $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending
+            }
+            for child in children {
+                append(child, depth: depth + 1)
+            }
+        }
+
+        for root in folderRoots.sorted(by: {
+            $0.fullPath.localizedStandardCompare($1.fullPath) == .orderedAscending
+        }) {
+            append(root, depth: 0)
+        }
+        folderRows = rows
     }
 
     func replacePeople(_ people: [PhotoPerson]) {
@@ -440,8 +480,6 @@ final class AppModel {
         selectionID = item
         selection = []
         lastSelectedKey = nil
-        folderChildren = []
-        isLoadingFolderChildren = false
         searchTask?.cancel()
 
         switch item {
@@ -469,9 +507,16 @@ final class AppModel {
         case .media(let kind):
             configureScope(.media(kind: kind, space: .team), title: kind.displayName)
         case .folder(let id, let name):
-            isLoadingFolderChildren = true
-            configureScope(.folder(id: id, name: name, space: .team), title: name)
-            Task { await loadFolderChildren(folderID: id) }
+            showPeopleGallery = false
+            currentScope = .folder(id: id, name: name, space: .team)
+            screenTitle = name
+            totalCount = nil
+            items = []
+            errorMessage = nil
+            hasMore = false
+            isLoadingMore = false
+            isLoading = true
+            Task { await loadFolderRecursive(folderID: id) }
         case .person(let id, let name):
             configureScope(.person(id: id, name: name, space: .team), title: name)
         }
@@ -482,23 +527,95 @@ final class AppModel {
         currentScope = scope
         screenTitle = title
         totalCount = nil
-        folderChildren = []
         Task { await loadPage(reset: true) }
     }
 
-    private func loadFolderChildren(folderID: Int) async {
+    private func loadFolderRecursive(folderID: Int) async {
         guard let service else { return }
-        isLoadingFolderChildren = true
-        let children = (try? await service.fetchFolders(parentID: folderID, space: .team)) ?? []
-        // Ignore a stale response after the user has navigated elsewhere.
-        guard case .folder(let currentID, _, _) = currentScope, currentID == folderID else {
-            isLoadingFolderChildren = false
-            return
+        loadGeneration += 1
+        let generation = loadGeneration
+        isLoading = true
+        isLoadingMore = false
+        errorMessage = nil
+        items = []
+        totalCount = nil
+        hasMore = false
+        selection = []
+        lastSelectedKey = nil
+
+        let subtree = await collectFolderSubtree(rootID: folderID, service: service,
+                                                 generation: generation)
+        guard generation == loadGeneration else { return }
+
+        var grouped: [Int: [PhotoFolder]] = [:]
+        for folder in subtree {
+            let parent = folder.parentID ?? folderID
+            grouped[parent, default: []].append(folder)
         }
-        folderChildren = children.sorted {
-            $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending
+        for (parent, children) in grouped {
+            folderChildrenByParent[parent] = children.sorted {
+                $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending
+            }
         }
-        isLoadingFolderChildren = false
+        rebuildFolderRows()
+
+        var byKey: [String: PhotoItem] = [:]
+        var lastError: Error?
+        for id in [folderID] + subtree.map(\.id) {
+            guard generation == loadGeneration else { return }
+            var offset = 0
+            while true {
+                do {
+                    let page = try await service.fetchItems(
+                        scope: .folder(id: id, name: "", space: .team),
+                        offset: offset, limit: 500
+                    )
+                    guard generation == loadGeneration else { return }
+                    for item in page.items { byKey[item.stableKey] = item }
+                    if !page.hasMore || page.items.isEmpty { break }
+                    offset += page.items.count
+                } catch {
+                    lastError = error
+                    break
+                }
+            }
+        }
+
+        guard generation == loadGeneration else { return }
+        let all = byKey.values.sorted { $0.time > $1.time }
+        items = all
+        totalCount = all.count
+        hasMore = false
+        isLoading = false
+        if all.isEmpty, let lastError {
+            errorMessage = lastError.localizedDescription
+        }
+        prefetchThumbnails()
+    }
+
+    private func collectFolderSubtree(rootID: Int, service: any PhotoLibraryService,
+                                      generation: Int) async -> [PhotoFolder] {
+        var result: [PhotoFolder] = []
+        var queue = [rootID]
+        var visited: Set<Int> = [rootID]
+        while !queue.isEmpty, result.count < 2000, generation == loadGeneration {
+            let parent = queue.removeFirst()
+            let children = (try? await service.fetchFolders(parentID: parent, space: .team)) ?? []
+            for child in children where !visited.contains(child.id) {
+                visited.insert(child.id)
+                result.append(child)
+                queue.append(child.id)
+            }
+        }
+        return result
+    }
+
+    private func reloadCurrentFolderOrPage() async {
+        if case .folder(let id, _, _) = currentScope {
+            await loadFolderRecursive(folderID: id)
+        } else {
+            await loadPage(reset: true)
+        }
     }
 
     func goBack() {
@@ -587,17 +704,14 @@ final class AppModel {
                     favoritesAvailable = false
                 }
             }
-            await loadPage(reset: true)
-            if case .folder(let id, _, _) = currentScope {
-                await loadFolderChildren(folderID: id)
-            }
+            await reloadCurrentFolderOrPage()
             refreshCacheUsage()
             showToast("已刷新")
         }
     }
 
     private func prefetchThumbnails() {
-        store?.prefetch(Array(items.suffix(60)), size: .medium)
+        store?.prefetch(Array(items.prefix(60)), size: .medium)
     }
 
     // MARK: - Search
@@ -613,12 +727,7 @@ final class AppModel {
             if isSearchActive {
                 isSearchActive = false
                 screenTitle = showPeopleGallery ? "人物" : currentScope.title
-                Task {
-                    await loadPage(reset: true)
-                    if case .folder(let id, _, _) = currentScope {
-                        await loadFolderChildren(folderID: id)
-                    }
-                }
+                Task { await reloadCurrentFolderOrPage() }
             }
             return
         }
@@ -650,17 +759,11 @@ final class AppModel {
         searchText = ""
         isSearchActive = false
         screenTitle = showPeopleGallery ? "人物" : currentScope.title
-        Task {
-            await loadPage(reset: true)
-            if case .folder(let id, _, _) = currentScope {
-                await loadFolderChildren(folderID: id)
-            }
-        }
+        Task { await reloadCurrentFolderOrPage() }
     }
 
     private func performSearch(_ keyword: String) async {
         guard let service else { return }
-        folderChildren = []
         loadGeneration += 1
         let generation = loadGeneration
         isSearchActive = true
