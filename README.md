@@ -169,7 +169,7 @@ swift scripts/make_icon.swift
 
 ## 测试
 
-`Tests/MyPhotosCoreTests` 包含 37 个 XCTest，覆盖：
+`Tests/MyPhotosCoreTests` 包含 40 个 XCTest，覆盖：
 
 - `PhotoItem` / 文件夹 / 人物 / EXIF / GPS 的容错 JSON 解码；
 - 按年、月、日分组及中文标题；
@@ -222,7 +222,7 @@ Sources/
     Components/                   # 主题、缩略图、元数据、搜索框
 Resources/
   Info.plist, AppIcon.icns
-Tests/MyPhotosCoreTests/        # 37 个单元/HTTP 测试
+Tests/MyPhotosCoreTests/        # 40 个单元/HTTP 测试
 scripts/
   build_app.sh                    # 构建并组装 .app
   make_icon.swift                 # 生成 AppIcon.icns

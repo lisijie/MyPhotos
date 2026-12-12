@@ -124,7 +124,7 @@ final class SynologyServiceHTTPTests: XCTestCase {
     }
 
     private func itemJSON(id: Int, filename: String, type: String = "photo",
-                          favorite: Bool = false) -> [String: Any] {
+                          favorite: Bool = false, unitID: Int? = nil) -> [String: Any] {
         var item: [String: Any] = [
             "id": id,
             "filename": filename,
@@ -136,7 +136,9 @@ final class SynologyServiceHTTPTests: XCTestCase {
             "additional": [
                 "orientation": 1,
                 "resolution": ["width": 4032, "height": 3024],
-                "thumbnail": ["cache_key": "\(id)_1700000000", "sm": "ready", "m": "ready", "xl": "ready"],
+                "thumbnail": ["cache_key": "\(unitID ?? id)_1700000000",
+                              "unit_id": unitID ?? id,
+                              "sm": "ready", "m": "ready", "xl": "ready"],
                 "exif": ["camera": "Test Camera", "aperture": "f/2.8", "iso": "100"],
             ],
         ]
@@ -419,6 +421,49 @@ final class SynologyServiceHTTPTests: XCTestCase {
 
         try await service.setFavorite(itemID: 14, space: .team, favorite: true)
         XCTAssertEqual(setFavoriteAPI, "SYNO.FotoTeam.Browse.Item")
+    }
+
+    func testThumbnailUsesUnitIDAndVersionTwo() async throws {
+        var thumbnailParams: [String: String] = [:]
+        var downloadParams: [String: String] = [:]
+        MockURLProtocol.handler = { request in
+            let params = MockURLProtocol.queryItems(request)
+            if request.url?.path.hasSuffix("/auth.cgi") == true {
+                return MockURLProtocol.json(self.loginSuccess(), for: request)
+            }
+            switch params["api"] {
+            case "SYNO.Foto.Browse.Item":
+                return MockURLProtocol.json(
+                    self.listResponse([self.itemJSON(id: 104_802, filename: "IMG_7822.JPG",
+                                                    unitID: 104_502)]),
+                    for: request
+                )
+            case "SYNO.Foto.Thumbnail":
+                thumbnailParams = params
+                return MockURLProtocol.binary(self.jpeg, for: request)
+            case "SYNO.Foto.Download":
+                downloadParams = params
+                return MockURLProtocol.binary(self.jpeg, for: request)
+            default:
+                return MockURLProtocol.json(["success": false, "error": ["code": 102]], for: request)
+            }
+        }
+
+        let service = try makeService()
+        try await service.authenticate()
+        let page = try await service.fetchItems(scope: .timeline(space: .personal),
+                                                offset: 0, limit: 10)
+        let item = try XCTUnwrap(page.items.first)
+        XCTAssertEqual(item.unitID, 104_502)
+
+        _ = try await service.thumbnailData(for: item, size: .medium)
+        XCTAssertEqual(thumbnailParams["id"], "104502")
+        XCTAssertEqual(thumbnailParams["version"], "2")
+        XCTAssertEqual(thumbnailParams["cache_key"], "104502_1700000000")
+
+        _ = try await service.originalData(for: item)
+        XCTAssertEqual(downloadParams["unit_id"], "[104502]")
+        XCTAssertEqual(downloadParams["version"], "2")
     }
 
     func testFavorites() async throws {

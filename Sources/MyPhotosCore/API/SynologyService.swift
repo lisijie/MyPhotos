@@ -514,22 +514,36 @@ public actor SynologyService: PhotoLibraryService {
         try await ensureLoggedIn()
         guard let sid else { throw SynologyAuthError.notConnected }
         let api = "\(item.space.apiPrefix).Thumbnail"
-        var params: [String: String] = [
-            "api": api,
-            "version": "1",
-            "method": "get",
-            "id": String(item.id),
-            "type": "unit",
-            "size": size.apiValue,
-            "mode": "download",
-            "_sid": sid,
-        ]
-        if let cacheKey = item.cacheKey { params["cache_key"] = cacheKey }
-        if let synoToken { params["SynoToken"] = synoToken }
-        guard let url = makeGETURL(root: photoRoot ?? roots[0], params: params) else {
-            throw PhotoLibraryError.invalidResponse
+        // In Synology's list payload `id` is the item/instance ID; the media
+        // endpoints use `additional.thumbnail.unit_id`. They are often equal,
+        // but frequently not (bursts, live photos and shared-space items).
+        let candidateIDs = item.unitID == item.id ? [item.unitID] : [item.unitID, item.id]
+        var lastError: Error = PhotoLibraryError.invalidResponse
+        for id in candidateIDs {
+            var params: [String: String] = [
+                "api": api,
+                "version": "2",
+                "method": "get",
+                "id": String(id),
+                "type": "unit",
+                "size": size.apiValue,
+                "mode": "download",
+                "_sid": sid,
+            ]
+            if let cacheKey = item.cacheKey { params["cache_key"] = cacheKey }
+            if let synoToken { params["SynoToken"] = synoToken }
+            guard let url = makeGETURL(root: photoRoot ?? roots[0], params: params) else {
+                throw PhotoLibraryError.invalidResponse
+            }
+            do {
+                let data = try await getData(url: url, api: api)
+                if Self.looksLikeImage(data) { return data }
+                lastError = PhotoLibraryError.invalidResponse
+            } catch {
+                lastError = error
+            }
         }
-        return try await getData(url: url, api: api)
+        throw lastError
     }
 
     public func originalData(for item: PhotoItem) async throws -> Data {
@@ -538,9 +552,9 @@ public actor SynologyService: PhotoLibraryService {
         let api = "\(item.space.apiPrefix).Download"
         var params: [String: String] = [
             "api": api,
-            "version": "1",
+            "version": "2",
             "method": "download",
-            "unit_id": "[\(item.id)]",
+            "unit_id": "[\(item.unitID)]",
             "_sid": sid,
         ]
         if let synoToken { params["SynoToken"] = synoToken }
@@ -597,9 +611,9 @@ public actor SynologyService: PhotoLibraryService {
         let api = "\(item.space.apiPrefix).Streaming"
         var params: [String: String] = [
             "api": api,
-            "version": "1",
+            "version": "2",
             "method": "streaming",
-            "id": String(item.id),
+            "id": String(item.unitID),
             "quality": "original",
             "_sid": sid,
         ]
@@ -789,6 +803,18 @@ public actor SynologyService: PhotoLibraryService {
     }
 
     // MARK: - Helpers
+
+    private static func looksLikeImage(_ data: Data) -> Bool {
+        let bytes = [UInt8](data.prefix(12))
+        guard bytes.count >= 4 else { return false }
+        if bytes[0] == 0xFF, bytes[1] == 0xD8 { return true } // JPEG
+        if bytes[0] == 0x89, bytes[1] == 0x50, bytes[2] == 0x4E, bytes[3] == 0x47 { return true } // PNG
+        if bytes[0] == 0x47, bytes[1] == 0x49, bytes[2] == 0x46 { return true } // GIF
+        if bytes.count >= 12,
+           String(bytes: bytes[4..<8], encoding: .ascii) == "ftyp" { return true } // HEIC/AVIF
+        if bytes[0] == 0x52, bytes[1] == 0x49, bytes[2] == 0x46, bytes[3] == 0x46 { return true } // WebP
+        return false
+    }
 
     private static func formBody(_ params: [String: String]) -> String {
         var allowed = CharacterSet.urlQueryAllowed

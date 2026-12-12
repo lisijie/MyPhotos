@@ -36,7 +36,7 @@ final class PhotoItemDecodingTests: XCTestCase {
         "gps": { "latitude": "31.2304", "longitude": 121.4737 },
         "address": { "city": "上海", "country": "中国", "district": "黄浦区" },
         "person": { "id": 5, "name": "小满" },
-        "video_meta": { "duration": 16 }
+        "video_meta": { "duration": 16000 }
       }
     }
     """.data(using: .utf8)!
@@ -75,6 +75,39 @@ final class PhotoItemDecodingTests: XCTestCase {
         XCTAssertEqual(item.indexedTime?.timeIntervalSince1970 ?? 0,
                        expected.timeIntervalSince1970, accuracy: 0.01)
         XCTAssertEqual(item.time.timeIntervalSince1970, 1_627_071_194, accuracy: 0.01)
+    }
+
+    func testUsesThumbnailUnitIDForMedia() throws {
+        let json = """
+        {
+          "id": 104802, "filename": "IMG_7822.JPG", "time": 1797024438, "type": "photo",
+          "additional": {
+            "resolution": {"width": 3024, "height": 4032},
+            "thumbnail": {"cache_key": "104502_1796997368", "unit_id": 104502,
+                          "m": "ready", "sm": "ready", "xl": "ready"}
+          }
+        }
+        """.data(using: .utf8)!
+        let item = try JSONDecoder.synology().decode(PhotoItem.self, from: json)
+        XCTAssertEqual(item.id, 104_802)
+        XCTAssertEqual(item.unitID, 104_502)
+        XCTAssertEqual(item.cacheKey, "104502_1796997368")
+    }
+
+    func testVideoDurationIsMilliseconds() throws {
+        let json = """
+        {
+          "id": 104805, "filename": "IMG_7819.MOV", "time": 1797024364, "type": "video",
+          "additional": {
+            "thumbnail": {"unit_id": 104505, "cache_key": "104505_1796997372"},
+            "video_meta": {"duration": 24000, "video_codec": "h264"}
+          }
+        }
+        """.data(using: .utf8)!
+        let item = try JSONDecoder.synology().decode(PhotoItem.self, from: json)
+        XCTAssertEqual(item.duration ?? 0, 24, accuracy: 0.01)
+        XCTAssertEqual(DisplayFormat.duration(item.duration), "0:24")
+        XCTAssertEqual(item.unitID, 104_505)
     }
 
     func testDecodesVideoWithoutAdditional() throws {

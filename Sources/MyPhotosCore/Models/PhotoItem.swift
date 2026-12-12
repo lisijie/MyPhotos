@@ -238,8 +238,14 @@ public struct PhotoVideoMeta: Hashable, Sendable, Decodable {
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        duration = c.decodeDoubleIfPresent(forKey: .duration)
-            ?? c.decodeDoubleIfPresent(forKey: .durationMS).map { $0 / 1000 }
+        // Synology returns video_meta.duration in milliseconds.
+        if let milliseconds = c.decodeDoubleIfPresent(forKey: .durationMS) {
+            duration = milliseconds / 1000
+        } else if let raw = c.decodeDoubleIfPresent(forKey: .duration) {
+            duration = raw / 1000
+        } else {
+            duration = nil
+        }
         codec = c.decodeLosslessStringIfPresent(forKey: .codec)
     }
 
@@ -397,6 +403,11 @@ public struct PhotoItem: Identifiable, Hashable, Sendable, Decodable {
     public var address: PhotoAddress? { additional?.address }
     public var thumbnailInfo: PhotoThumbnailInfo? { additional?.thumbnail }
     public var cacheKey: String? { additional?.thumbnail?.cacheKey }
+
+    /// Synology's list `id` is not always the media unit ID. Thumbnails,
+    /// downloads and streaming must use the unit ID from the thumbnail block.
+    public var unitID: Int { additional?.thumbnail?.unitID ?? id }
+
     public var duration: TimeInterval? {
         if let duration = additional?.videoMeta?.duration, duration > 0 { return duration }
         return nil
