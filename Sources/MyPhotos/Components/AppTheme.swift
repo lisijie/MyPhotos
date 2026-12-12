@@ -15,6 +15,13 @@ extension Color {
 enum AppTheme {
     static let windowBackground = Color(nsColor: .windowBackgroundColor)
     static let sidebarBackground = Color(nsColor: .underPageBackgroundColor)
+
+    /// Unified surface for the window chrome: sidebar, toolbar and inspector.
+    static func chromeTint(for colorScheme: ColorScheme) -> Color {
+        colorScheme == .dark
+            ? Color(red: 61.0 / 255.0, green: 61.0 / 255.0, blue: 60.0 / 255.0)
+            : Color(nsColor: .windowBackgroundColor)
+    }
     static let accent = Color(hex: 0x0A84FF)
     static let brandGradient = LinearGradient(
         colors: [Color(hex: 0x37A4FF), Color(hex: 0x5C6CFF), Color(hex: 0x9A5CFF)],

@@ -136,6 +136,7 @@ struct PersonCard: View {
 
 struct InspectorView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         Group {
@@ -147,7 +148,7 @@ struct InspectorView: View {
                 noSelection
             }
         }
-        .background(.regularMaterial)
+        .background(AppTheme.chromeTint(for: colorScheme))
     }
 
     private func singleInspector(_ item: PhotoItem) -> some View {

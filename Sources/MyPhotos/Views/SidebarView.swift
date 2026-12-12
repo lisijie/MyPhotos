@@ -129,9 +129,7 @@ struct SidebarView: View {
     }
 
     private var sidebarTint: Color {
-        colorScheme == .dark
-            ? Color(red: 61.0 / 255.0, green: 61.0 / 255.0, blue: 60.0 / 255.0)
-            : AppTheme.windowBackground
+        AppTheme.chromeTint(for: colorScheme)
     }
 }
 
