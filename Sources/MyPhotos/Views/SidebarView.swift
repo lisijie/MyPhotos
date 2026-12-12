@@ -20,6 +20,27 @@ struct SidebarView: View {
                     .tag(SidebarItemID.people)
             }
 
+            if !model.albums.isEmpty {
+                Section("相册") {
+                    ForEach(model.albums) { album in
+                        Label {
+                            HStack(spacing: 4) {
+                                Text(album.name).lineLimit(1)
+                                Spacer(minLength: 2)
+                                if album.itemCount > 0 {
+                                    Text("\(album.itemCount)")
+                                        .font(.system(size: 9.5))
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                        } icon: {
+                            Image(systemName: "rectangle.stack")
+                        }
+                        .tag(SidebarItemID.album(id: album.id, name: album.name))
+                    }
+                }
+            }
+
             if !model.folderRows.isEmpty {
                 Section("文件夹") {
                     ForEach(model.folderRows, id: \.folder.id) { row in
@@ -94,9 +115,21 @@ struct SidebarView: View {
 struct FolderSidebarRow: View {
     let folder: PhotoFolder
     let depth: Int
+    @Environment(AppModel.self) private var model
 
     var body: some View {
-        HStack(spacing: 7) {
+        HStack(spacing: 5) {
+            Button {
+                model.toggleFolderExpansion(folder)
+            } label: {
+                Image(systemName: model.isFolderExpanded(folder.id) ? "chevron.down" : "chevron.right")
+                    .font(.system(size: 8, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+                    .frame(width: 16, height: 16)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .controlSize(.mini)
             Image(systemName: "folder")
                 .font(.system(size: 11.5))
                 .foregroundStyle(.secondary)

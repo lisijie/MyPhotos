@@ -37,6 +37,7 @@ public actor SynologyService: PhotoLibraryService {
     private var synoToken: String?
     private var loginTask: Task<Void, Error>?
     private var favoriteCache: [PhotoSpace: Set<Int>] = [:]
+    private var albumItemCounts: [Int: Int] = [:]
 
     // MARK: - Init
 
@@ -286,11 +287,47 @@ public actor SynologyService: PhotoLibraryService {
                 params: [:], offset: offset, limit: limit
             )
         case .album(let id, _):
-            return try await listPage(
-                api: "SYNO.Foto.Browse.Item", space: .personal,
-                params: ["id": String(id), "sort_by": "takentime", "sort_direction": "desc"],
-                offset: offset, limit: limit
-            )
+            // Album metadata is available through Browse.Album, but the item
+            // endpoint differs by DSM build and often ignores unknown keys and
+            // returns the whole library. Validate the response against the
+            // album's item_count before accepting it.
+            let expected = albumItemCounts[id]
+            let variants: [(api: String, space: PhotoSpace, params: [String: String])] = [
+                ("SYNO.Foto.Browse.Item", .personal, ["album_id": String(id)]),
+                ("SYNO.FotoTeam.Browse.Item", .team, ["album_id": String(id)]),
+                ("SYNO.Foto.Browse.Item", .personal, ["id": String(id)]),
+                ("SYNO.FotoTeam.Browse.Item", .team, ["id": String(id)]),
+                ("SYNO.Foto.Browse.Item", .personal,
+                 ["album_id": String(id), "sort_by": "filename", "sort_direction": "desc"]),
+                ("SYNO.Foto.Browse.Item", .personal,
+                 ["id": String(id), "sort_by": "filename", "sort_direction": "desc"]),
+            ]
+            var lastError: Error?
+            for variant in variants {
+                do {
+                    let page = try await listPage(
+                        api: variant.api, space: variant.space,
+                        params: variant.params, offset: offset, limit: limit
+                    )
+                    let returned = page.total ?? page.items.count
+                    let matches: Bool
+                    if let expected {
+                        matches = expected == 0
+                            ? page.items.isEmpty
+                            : (returned == expected && !page.items.isEmpty)
+                    } else {
+                        matches = !page.items.isEmpty
+                    }
+                    if matches { return page }
+                } catch {
+                    lastError = error
+                }
+            }
+            if let expected, expected > 0 {
+                throw PhotoLibraryError.unsupported("当前 NAS 的相册条目接口不可用（相册 \(id) 期望 \(expected) 项）")
+            }
+            if let lastError { throw lastError }
+            return ItemPage(items: [], total: 0, hasMore: false, offset: offset)
         case .folder(let id, _, let space):
             return try await listPage(
                 api: "\(space.apiPrefix).Browse.Item", space: space,
@@ -321,11 +358,14 @@ public actor SynologyService: PhotoLibraryService {
 
     public func fetchAlbums() async throws -> [PhotoAlbum] {
         try await ensureLoggedIn()
+        // Synology Photos 1.9.1 rejects sort_by=name on album list (120).
         let payload: AlbumListPayload = try await apiData(
             api: "SYNO.Foto.Browse.Album", method: "list",
-            params: ["offset": "0", "limit": "500", "sort_by": "name", "sort_direction": "asc"]
+            params: ["version": "5", "offset": "0", "limit": "500"]
         )
-        return payload.list ?? []
+        let albums = payload.list ?? []
+        for album in albums { albumItemCounts[album.id] = album.itemCount }
+        return albums
     }
 
     public func fetchFolders(parentID: Int?, space: PhotoSpace) async throws -> [PhotoFolder] {
@@ -365,7 +405,7 @@ public actor SynologyService: PhotoLibraryService {
         do {
             let payload: PersonListPayload = try await apiData(
                 api: "\(space.apiPrefix).Browse.Person", method: "list",
-                params: ["offset": "0", "limit": "500"]
+                params: ["version": "3", "offset": "0", "limit": "500"]
             )
             return payload.list ?? []
         } catch let error as DSMServerError where [102, 103, 105].contains(error.code) {
@@ -442,6 +482,7 @@ public actor SynologyService: PhotoLibraryService {
     private func listPage(api: String, space: PhotoSpace, params: [String: String],
                           offset: Int, limit: Int) async throws -> ItemPage {
         var params = params
+        params["version"] = "7"
         params["offset"] = String(offset)
         params["limit"] = String(limit)
         params["additional"] = Self.additionalJSON
@@ -462,7 +503,7 @@ public actor SynologyService: PhotoLibraryService {
         let api = space == .personal ? "SYNO.Foto.Favorite" : "SYNO.FotoTeam.Favorite"
         let payload: ItemListPayload = try await apiData(
             api: api, method: "list",
-            params: ["offset": String(offset), "limit": String(limit),
+            params: ["version": "2", "offset": String(offset), "limit": String(limit),
                      "additional": Self.additionalJSON]
         )
         var items = decorate(payload.list ?? [], space: space)
@@ -476,7 +517,7 @@ public actor SynologyService: PhotoLibraryService {
         do {
             let payload: ItemListPayload = try await apiData(
                 api: "\(space.apiPrefix).Browse.RecentlyAdded", method: "list",
-                params: ["offset": String(offset), "limit": String(limit),
+                params: ["version": "6", "offset": String(offset), "limit": String(limit),
                          "additional": Self.additionalJSON]
             )
             let items = decorate(payload.list ?? [], space: space)

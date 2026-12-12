@@ -17,6 +17,7 @@ enum SidebarItemID: Hashable {
     case people
     case media(MediaKind)
     case folder(id: Int, name: String)
+    case album(id: Int, name: String)
     case person(id: Int, name: String)
 }
 
@@ -74,8 +75,10 @@ final class AppModel {
     private(set) var hasMore = false
     private(set) var errorMessage: String?
     private(set) var folderRows: [(folder: PhotoFolder, depth: Int)] = []
+    private(set) var albums: [PhotoAlbum] = []
     private var folderRoots: [PhotoFolder] = []
     private var folderChildrenByParent: [Int: [PhotoFolder]] = [:]
+    private var expandedFolderIDs: Set<Int> = []
     private(set) var people: [PhotoPerson] = []
     private(set) var favorites: Set<Int> = []
     private(set) var favoritesAvailable = true
@@ -348,8 +351,10 @@ final class AppModel {
         historyIndex = 0
         items = []
         folderRows = []
+        albums = []
         folderRoots = []
         folderChildrenByParent = [:]
+        expandedFolderIDs = []
         people = []
         favorites = []
         favoritesAvailable = true
@@ -395,31 +400,48 @@ final class AppModel {
 
         async let foldersTask = service.fetchFolders(parentID: nil, space: .team)
         async let peopleTask = service.fetchPeople(space: .team)
+        async let albumsTask = service.fetchAlbums()
 
         let rawRoots = (try? await foldersTask) ?? []
         people = (try? await peopleTask) ?? []
+        albums = ((try? await albumsTask) ?? []).sorted {
+            $0.name.localizedStandardCompare($1.name) == .orderedAscending
+        }
 
         // The synthetic "/" root duplicates "所有照片" and would recursively
         // load the entire library; keep only real first-level folders.
         folderRoots = rawRoots.filter { $0.name != "/" }
         folderChildrenByParent = [:]
+        expandedFolderIDs = []
         rebuildFolderRows()
 
-        // Show the first level of subfolders in the sidebar without blocking
-        // the timeline. Deeper levels are added when their parent is opened.
-        Task { await preloadFirstLevelFolders(roots: folderRoots, service: service) }
+        // Keep the sidebar collapsed by default; children are loaded when a
+        // folder is expanded (or cached by a recursive folder selection).
     }
 
-    private func preloadFirstLevelFolders(roots: [PhotoFolder],
-                                          service: any PhotoLibraryService) async {
-        for root in roots where folderRoots.contains(where: { $0.id == root.id }) {
-            guard let children = try? await service.fetchFolders(parentID: root.id, space: .team),
-                  !children.isEmpty else { continue }
-            folderChildrenByParent[root.id] = children.sorted {
-                $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending
-            }
+    func isFolderExpanded(_ id: Int) -> Bool { expandedFolderIDs.contains(id) }
+
+    func toggleFolderExpansion(_ folder: PhotoFolder) {
+        if expandedFolderIDs.contains(folder.id) {
+            expandedFolderIDs.remove(folder.id)
             rebuildFolderRows()
+            return
         }
+        expandedFolderIDs.insert(folder.id)
+        rebuildFolderRows()
+        if folderChildrenByParent[folder.id] == nil {
+            Task { await loadFolderChildren(folderID: folder.id) }
+        }
+    }
+
+    private func loadFolderChildren(folderID: Int) async {
+        guard let service else { return }
+        let children = (try? await service.fetchFolders(parentID: folderID, space: .team)) ?? []
+        guard expandedFolderIDs.contains(folderID) else { return }
+        folderChildrenByParent[folderID] = children.sorted {
+            $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending
+        }
+        rebuildFolderRows()
     }
 
     private func rebuildFolderRows() {
@@ -430,6 +452,7 @@ final class AppModel {
             guard !visited.contains(folder.id) else { return }
             visited.insert(folder.id)
             rows.append((folder, depth))
+            guard expandedFolderIDs.contains(folder.id) else { return }
             let children = (folderChildrenByParent[folder.id] ?? []).sorted {
                 $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending
             }
@@ -517,6 +540,8 @@ final class AppModel {
             isLoadingMore = false
             isLoading = true
             Task { await loadFolderRecursive(folderID: id) }
+        case .album(let id, let name):
+            configureScope(.album(id: id, name: name), title: name)
         case .person(let id, let name):
             configureScope(.person(id: id, name: name, space: .team), title: name)
         }
