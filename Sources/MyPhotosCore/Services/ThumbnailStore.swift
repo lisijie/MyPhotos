@@ -120,7 +120,9 @@ public final class ThumbnailStore {
         if let image {
             let cost = Int(image.size.width * image.size.height * 4)
             thumbnailMemory.setObject(image, forKey: key as NSString, cost: cost)
-            failures.removeValue(forKey: key)
+            // One successful request means the NAS is reachable again; let all
+            // cells that failed during an outage retry immediately.
+            if !failures.isEmpty { failures.removeAll() }
         } else {
             recordFailure(for: key)
         }
@@ -311,7 +313,7 @@ public final class ThumbnailStore {
     private func recordFailure(for key: String) {
         let attempts = (failures[key]?.attempts ?? 0) + 1
         let exponent = Double(min(attempts - 1, 5))
-        let delay = min(300, 10 * pow(2, exponent))
+        let delay = min(60, 5 * pow(2, exponent))
         failures[key] = Failure(attempts: attempts,
                                 nextRetry: Date().addingTimeInterval(delay))
     }

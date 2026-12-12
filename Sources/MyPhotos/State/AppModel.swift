@@ -98,6 +98,7 @@ final class AppModel {
     private(set) var viewerRequestToken = 0
     private(set) var pendingDeleteItems: [PhotoItem] = []
     private(set) var isDeleting = false
+    private(set) var imageRetryToken = 0
     var showAddToAlbumSheet = false
     private(set) var albumItemsToAdd: [PhotoItem] = []
     private(set) var isAddingToAlbum = false
@@ -727,6 +728,11 @@ final class AppModel {
             hasMore = false
         }
         isLoadingMore = false
+    }
+
+    func retryImages() {
+        store?.clearFailures()
+        imageRetryToken += 1
     }
 
     func refresh() {

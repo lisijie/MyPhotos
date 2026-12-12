@@ -1,5 +1,6 @@
 import AVKit
 import AppKit
+import Observation
 import SwiftUI
 import MyPhotosCore
 
@@ -99,6 +100,7 @@ struct ViewerWindowView: View {
         )
         .onExitCommand { close() }
         .onDisappear {
+            NSCursor.arrow.set()
             if model.viewer != nil {
                 model.closeViewer()
             }
@@ -146,15 +148,32 @@ struct ViewerStage: View {
     }
 }
 
+/// Reference-backed zoom state so a burst of scroll events always reads the
+/// latest scale and offset instead of a value captured at the last render.
+@Observable
+private final class ViewerZoom {
+    var scale: CGFloat = 1
+    var lastScale: CGFloat = 1
+    var offset: CGSize = .zero
+    var dragOffset: CGSize = .zero
+    var isDragging = false
+
+    func reset() {
+        scale = 1
+        lastScale = 1
+        offset = .zero
+        dragOffset = .zero
+        isDragging = false
+    }
+}
+
 struct ViewerPhotoView: View {
     let item: PhotoItem
     @Environment(AppModel.self) private var model
     @State private var image: NSImage?
     @State private var isLoading = true
-    @State private var scale: CGFloat = 1
-    @State private var lastScale: CGFloat = 1
-    @State private var offset: CGSize = .zero
-    @State private var dragOffset: CGSize = .zero
+    @State private var loadFailed = false
+    @State private var zoom = ViewerZoom()
 
     var body: some View {
         GeometryReader { proxy in
@@ -164,28 +183,47 @@ struct ViewerPhotoView: View {
                         .resizable()
                         .aspectRatio(contentMode: .fit)
                         .frame(width: proxy.size.width, height: proxy.size.height)
-                        .scaleEffect(scale)
-                        .offset(x: offset.width + dragOffset.width,
-                                y: offset.height + dragOffset.height)
+                        .scaleEffect(zoom.scale)
+                        .offset(x: zoom.offset.width + zoom.dragOffset.width,
+                                y: zoom.offset.height + zoom.dragOffset.height)
                         .contentShape(Rectangle())
                         .gesture(magnification)
                         .simultaneousGesture(dragGesture(size: proxy.size))
                         .onTapGesture(count: 2) {
                             withAnimation(.easeOut(duration: 0.22)) {
-                                if scale > 1.01 {
-                                    scale = 1
-                                    lastScale = 1
-                                    offset = .zero
+                                if zoom.scale > 1.01 {
+                                    zoom.reset()
                                 } else {
-                                    scale = 2.4
-                                    lastScale = 2.4
+                                    zoom.scale = 2.4
+                                    zoom.lastScale = 2.4
                                 }
                             }
                         }
+                } else if isLoading {
+                    VStack(spacing: 10) {
+                        ProgressView()
+                            .controlSize(.large)
+                            .tint(.white)
+                        Text("正在连接 NAS…")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.white.opacity(0.65))
+                    }
                 } else {
-                    ProgressView()
-                        .controlSize(.large)
-                        .tint(.white)
+                    VStack(spacing: 12) {
+                        Image(systemName: "exclamationmark.triangle")
+                            .font(.system(size: 28, weight: .thin))
+                        Text("照片加载失败")
+                            .font(.system(size: 14, weight: .medium))
+                        Text("NAS 可能暂时不可达或网络已断开。")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.white.opacity(0.65))
+                        Button("重试") {
+                            model.retryImages()
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+                    .foregroundStyle(.white.opacity(0.9))
                 }
 
                 if isLoading && image != nil {
@@ -198,66 +236,118 @@ struct ViewerPhotoView: View {
                         .padding(18)
                 }
             }
+            .background(
+                ViewerScrollWheelMonitor(isDragging: { zoom.isDragging }) { delta, isPrecise, anchor in
+                    zoomWithScrollWheel(delta: delta, isPrecise: isPrecise, anchor: anchor, viewSize: proxy.size)
+                }
+            )
         }
-        .task(id: item.stableKey) {
+        .task(id: "\(item.stableKey)-\(model.imageRetryToken)") {
             await load()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            if loadFailed, !isLoading {
+                model.retryImages()
+            }
         }
     }
 
     private var magnification: some Gesture {
         MagnifyGesture()
             .onChanged { value in
-                scale = min(5, max(0.8, lastScale * value.magnification))
+                zoom.scale = min(5, max(0.8, zoom.lastScale * value.magnification))
             }
             .onEnded { _ in
-                if scale <= 1 {
+                if zoom.scale <= 1 {
                     withAnimation(.easeOut(duration: 0.18)) {
-                        scale = 1
-                        offset = .zero
+                        zoom.scale = 1
+                        zoom.offset = .zero
                     }
                 }
-                lastScale = max(1, scale)
+                zoom.lastScale = max(1, zoom.scale)
             }
     }
 
     private func dragGesture(size: CGSize) -> some Gesture {
         DragGesture()
             .onChanged { value in
-                guard scale > 1.01 else { return }
-                dragOffset = value.translation
+                zoom.isDragging = true
+                NSCursor.closedHand.set()
+                zoom.dragOffset = value.translation
             }
             .onEnded { value in
-                guard scale > 1.01 else {
-                    dragOffset = .zero
+                zoom.isDragging = false
+                NSCursor.openHand.set()
+                guard zoom.scale > 1.01 else {
+                    // At fit scale the photo can be tugged around, then it
+                    // springs back to the center.
+                    zoom.offset = .zero
+                    withAnimation(.easeOut(duration: 0.2)) {
+                        zoom.dragOffset = .zero
+                    }
                     return
                 }
-                var next = CGSize(width: offset.width + value.translation.width,
-                                  height: offset.height + value.translation.height)
-                let maxX = size.width * (scale - 1) / 2
-                let maxY = size.height * (scale - 1) / 2
+                var next = CGSize(width: zoom.offset.width + value.translation.width,
+                                  height: zoom.offset.height + value.translation.height)
+                let maxX = size.width * (zoom.scale - 1) / 2
+                let maxY = size.height * (zoom.scale - 1) / 2
                 next.width = min(maxX, max(-maxX, next.width))
                 next.height = min(maxY, max(-maxY, next.height))
-                offset = next
-                dragOffset = .zero
+                zoom.offset = next
+                zoom.dragOffset = .zero
             }
     }
 
+    /// Zooms with the mouse wheel (or a two-finger scroll) around the pointer,
+    /// keeping the content under the cursor in place. `anchor` is the pointer
+    /// position relative to the view's center, in SwiftUI's top-left origin.
+    private func zoomWithScrollWheel(delta: CGFloat, isPrecise: Bool, anchor: CGPoint, viewSize: CGSize) {
+        guard image != nil else { return }
+        // Mouse wheels report whole notches; trackpads report fine-grained
+        // point deltas, so they need a much smaller per-event step.
+        let step = isPrecise ? Double(delta) * 0.008 : Double(delta) * 0.12
+        let target = min(5, max(1, zoom.scale * CGFloat(exp(step))))
+        guard abs(target - zoom.scale) > 0.0005 else { return }
+
+        let ratio = target / zoom.scale
+        var next = CGSize(width: anchor.x - (anchor.x - zoom.offset.width) * ratio,
+                          height: anchor.y - (anchor.y - zoom.offset.height) * ratio)
+        let maxX = viewSize.width * (target - 1) / 2
+        let maxY = viewSize.height * (target - 1) / 2
+        next.width = min(maxX, max(-maxX, next.width))
+        next.height = min(maxY, max(-maxY, next.height))
+
+        zoom.scale = target
+        zoom.lastScale = target
+        zoom.offset = target <= 1.001 ? .zero : next
+    }
+
     private func load() async {
-        guard let store = model.store else { return }
+        image = nil
+        loadFailed = false
+        isLoading = true
+        guard let store = model.store else {
+            isLoading = false
+            loadFailed = true
+            return
+        }
         if model.isDemo {
             image = await store.image(for: item, size: .large)
             isLoading = false
+            loadFailed = image == nil
             return
         }
-        let quick = await store.image(for: item, size: .large)
+        let force = model.imageRetryToken > 0
+        let quick = await store.image(for: item, size: .large, forceRetry: force)
         if image == nil {
             image = quick
         }
-        isLoading = true
         if let original = await store.originalImage(for: item) {
             image = original
         }
+        guard !Task.isCancelled else { return }
         isLoading = false
+        loadFailed = image == nil
     }
 }
 
@@ -615,6 +705,125 @@ struct KeyDownMonitor: NSViewRepresentable {
     }
 }
 
+
+// MARK: - Scroll wheel monitor
+
+/// SwiftUI has no scroll-wheel gesture, so the viewer's image zoom is driven by
+/// a local AppKit event monitor. The monitor only consumes events whose pointer
+/// is inside this view, which keeps the filmstrip and info panel scrollable.
+struct ViewerScrollWheelMonitor: NSViewRepresentable {
+    let isDragging: () -> Bool
+    let handler: (_ delta: CGFloat, _ isPrecise: Bool, _ anchor: CGPoint) -> Void
+
+    func makeNSView(context: Context) -> NSView {
+        let view = PassthroughView(frame: .zero)
+        view.isDragging = isDragging
+        context.coordinator.view = view
+        context.coordinator.handler = handler
+        context.coordinator.install()
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        (nsView as? PassthroughView)?.isDragging = isDragging
+        context.coordinator.handler = handler
+    }
+
+    static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) {
+        coordinator.remove()
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
+    /// Transparent to mouse clicks so tap and drag gestures still reach the
+    /// SwiftUI image beneath it. Cursor changes are driven by mouse events.
+    private final class PassthroughView: NSView {
+        var isDragging: () -> Bool = { false }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            window?.acceptsMouseMovedEvents = true
+        }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+
+    final class Coordinator {
+        weak var view: NSView?
+        var handler: (CGFloat, Bool, CGPoint) -> Void = { _, _, _ in }
+        private var scrollMonitor: Any?
+        private var mouseMonitor: Any?
+        private var wasInside = false
+
+        func install() {
+            scrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+                guard let self, self.handle(event) else { return event }
+                return nil
+            }
+            mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged, .leftMouseUp]) { [weak self] event in
+                self?.handleMouse(event)
+                return event
+            }
+        }
+
+        func remove() {
+            if let scrollMonitor {
+                NSEvent.removeMonitor(scrollMonitor)
+                self.scrollMonitor = nil
+            }
+            if let mouseMonitor {
+                NSEvent.removeMonitor(mouseMonitor)
+                self.mouseMonitor = nil
+            }
+        }
+
+        /// Keeps the closed hand visible for the whole drag and restores the
+        /// open hand (or arrow) when the button is released.
+        private func handleMouse(_ event: NSEvent) {
+            guard let view = view as? PassthroughView, let window = view.window,
+                  event.window === window,
+                  !view.isHiddenOrHasHiddenAncestor else { return }
+            let point = view.convert(event.locationInWindow, from: nil)
+            let inside = view.bounds.contains(point)
+            switch event.type {
+            case .mouseMoved:
+                if inside {
+                    if !view.isDragging() { NSCursor.openHand.set() }
+                } else if wasInside {
+                    NSCursor.arrow.set()
+                }
+                wasInside = inside
+            case .leftMouseDragged:
+                if inside || view.isDragging() { NSCursor.closedHand.set() }
+            case .leftMouseUp:
+                (inside ? NSCursor.openHand : NSCursor.arrow).set()
+                wasInside = inside
+            default:
+                break
+            }
+        }
+
+        private func handle(_ event: NSEvent) -> Bool {
+            guard let view, let window = view.window,
+                  event.window === window,
+                  !view.isHiddenOrHasHiddenAncestor,
+                  event.momentumPhase.isEmpty,
+                  event.scrollingDeltaY != 0 else {
+                return false
+            }
+            let point = view.convert(event.locationInWindow, from: nil)
+            guard view.bounds.contains(point) else { return false }
+
+            // Flip AppKit's bottom-left origin to SwiftUI's top-left origin.
+            let anchor = CGPoint(x: point.x - view.bounds.midX,
+                                 y: view.bounds.midY - point.y)
+            handler(event.scrollingDeltaY, event.hasPreciseScrollingDeltas, anchor)
+            return true
+        }
+    }
+}
 
 // MARK: - AppKit video surface
 

@@ -106,7 +106,6 @@ struct RemoteThumbnail: View {
     @Environment(AppModel.self) private var model
 
     @State private var image: NSImage?
-    @State private var attempted = false
 
     var body: some View {
         ZStack {
@@ -124,9 +123,10 @@ struct RemoteThumbnail: View {
         }
         .clipped()
         .task(id: taskID) {
-            guard !attempted, image == nil else { return }
-            attempted = true
-            image = await model.store?.image(for: item, size: size)
+            if image == nil {
+                image = await model.store?.image(for: item, size: size,
+                                                 forceRetry: model.imageRetryToken > 0)
+            }
             if image == nil, !Task.isCancelled {
                 // A transient NAS timeout should not leave a permanently blank
                 // cell. Retry once after the store's initial backoff window.
@@ -138,7 +138,7 @@ struct RemoteThumbnail: View {
     }
 
     private var taskID: String {
-        "\(item.stableKey)-\(size.apiValue)-\(model.isDemo ? "demo" : "live")"
+        "\(item.stableKey)-\(size.apiValue)-\(model.isDemo ? "demo" : "live")-\(model.imageRetryToken)"
     }
 }
 
