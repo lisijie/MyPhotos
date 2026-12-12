@@ -6,31 +6,18 @@ struct SidebarView: View {
 
     var body: some View {
         List(selection: selectionBinding) {
-            Section("图库") {
-                Label("时间线", systemImage: "photo.on.rectangle.angled")
+            Section("共享空间") {
+                Label("所有照片", systemImage: "photo.on.rectangle.angled")
                     .tag(SidebarItemID.timeline)
-                Label("收藏", systemImage: "heart")
-                    .badge(model.favorites.count)
-                    .tag(SidebarItemID.favorites)
+                if model.favoritesAvailable {
+                    Label("收藏", systemImage: "heart")
+                        .badge(model.favorites.count)
+                        .tag(SidebarItemID.favorites)
+                }
                 Label("最近添加", systemImage: "clock")
                     .tag(SidebarItemID.recentlyAdded)
                 Label("人物", systemImage: "person.crop.square")
                     .tag(SidebarItemID.people)
-                Label("共享空间", systemImage: "person.2")
-                    .tag(SidebarItemID.sharedSpace)
-            }
-
-            Section("相簿") {
-                if model.albums.isEmpty {
-                    Text(model.isLoadingCatalogs ? "载入中…" : "暂无相簿")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.tertiary)
-                        .padding(.vertical, 2)
-                } else {
-                    ForEach(model.albums) { album in
-                        AlbumSidebarRow(album: album)
-                    }
-                }
             }
 
             if !model.folderRows.isEmpty {
@@ -101,36 +88,6 @@ struct SidebarView: View {
             .padding(.vertical, 8)
         }
         .background(.thinMaterial)
-    }
-}
-
-struct AlbumSidebarRow: View {
-    let album: PhotoAlbum
-    @Environment(AppModel.self) private var model
-    @State private var image: NSImage?
-
-    var body: some View {
-        HStack(spacing: 8) {
-            CoverThumbnail(image: image, size: 25, seed: album.id)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(album.name)
-                    .font(.system(size: 12))
-                    .lineLimit(1)
-                Text("\(album.itemCount) 项")
-                    .font(.system(size: 9.5))
-                    .foregroundStyle(.tertiary)
-            }
-            Spacer(minLength: 0)
-            if album.isConditionAlbum {
-                Image(systemName: "wand.and.stars")
-                    .font(.system(size: 9))
-                    .foregroundStyle(.tertiary)
-            }
-        }
-        .tag(SidebarItemID.album(id: album.id, name: album.name))
-        .task(id: album.id) {
-            image = await model.coverImage(for: album)
-        }
     }
 }
 

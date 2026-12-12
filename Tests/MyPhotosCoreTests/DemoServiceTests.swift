@@ -24,6 +24,11 @@ final class DemoServiceTests: XCTestCase {
         XCTAssertFalse(page.hasMore)
         XCTAssertTrue(page.items.allSatisfy { $0.space == .personal })
 
+        let teamPage = try await service.fetchItems(scope: .timeline(space: .team),
+                                                   offset: 0, limit: 500)
+        XCTAssertEqual(teamPage.items.count, page.items.count)
+        XCTAssertTrue(teamPage.items.allSatisfy { $0.space == .team })
+
         let firstPage = try await service.fetchItems(scope: .timeline(space: .personal),
                                                      offset: 0, limit: 10)
         XCTAssertEqual(firstPage.items.count, 10)
@@ -86,35 +91,37 @@ final class DemoServiceTests: XCTestCase {
 
     func testFavoritesToggle() async throws {
         let service = makeService()
-        let initial = try await service.favoriteIDs()
+        let initial = try await service.favoriteIDs(space: .team)
         XCTAssertFalse(initial.isEmpty)
 
         let page = try await service.fetchItems(scope: .timeline(space: .personal),
                                                 offset: 0, limit: 500)
         let candidate = try XCTUnwrap(page.items.first { !initial.contains($0.id) })
-        try await service.setFavorite(itemID: candidate.id, favorite: true)
-        let afterAdd = try await service.favoriteIDs()
+        try await service.setFavorite(itemID: candidate.id, space: .team, favorite: true)
+        let afterAdd = try await service.favoriteIDs(space: .team)
         XCTAssertTrue(afterAdd.contains(candidate.id))
 
         let favoritesPage = try await service.fetchItems(
-            scope: .favorites(space: .personal), offset: 0, limit: 500
+            scope: .favorites(space: .team), offset: 0, limit: 500
         )
         XCTAssertTrue(favoritesPage.items.contains { $0.id == candidate.id })
 
-        try await service.setFavorite(itemID: candidate.id, favorite: false)
-        let afterRemove = try await service.favoriteIDs()
+        try await service.setFavorite(itemID: candidate.id, space: .team, favorite: false)
+        let afterRemove = try await service.favoriteIDs(space: .team)
         XCTAssertFalse(afterRemove.contains(candidate.id))
     }
 
     func testSearch() async throws {
         let service = makeService()
-        let results = try await service.searchItems(keyword: "DSC", offset: 0, limit: 500)
+        let results = try await service.searchItems(keyword: "DSC", space: .team,
+                                                    offset: 0, limit: 500)
         XCTAssertFalse(results.items.isEmpty)
         XCTAssertTrue(results.items.allSatisfy {
             $0.filename.localizedCaseInsensitiveContains("DSC")
         })
 
-        let empty = try await service.searchItems(keyword: "zzzzzz-no-such-photo", offset: 0, limit: 100)
+        let empty = try await service.searchItems(keyword: "zzzzzz-no-such-photo", space: .team,
+                                                  offset: 0, limit: 100)
         XCTAssertTrue(empty.items.isEmpty)
     }
 

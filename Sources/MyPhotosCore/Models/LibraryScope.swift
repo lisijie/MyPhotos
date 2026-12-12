@@ -50,19 +50,21 @@ public enum LibraryScope: Hashable, Sendable {
         case .timeline(let space), .favorites(let space), .recentlyAdded(let space),
              .media(_, let space), .folder(_, _, let space), .person(_, _, let space):
             return space
-        case .album, .search:
+        case .album:
             return .personal
+        case .search:
+            return .team
         }
     }
 
     public var title: String {
         switch self {
-        case .timeline(let space):
-            return space == .personal ? "时间线" : "共享空间"
+        case .timeline:
+            return "所有照片"
         case .favorites:
             return "收藏"
-        case .recentlyAdded(let space):
-            return space == .personal ? "最近添加" : "共享空间 · 最近添加"
+        case .recentlyAdded:
+            return "最近添加"
         case .album(_, let name):
             return name
         case .folder(_, let name, _):

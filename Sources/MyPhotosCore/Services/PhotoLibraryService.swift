@@ -11,9 +11,10 @@ public protocol PhotoLibraryService: AnyObject, Sendable {
     func fetchAlbums() async throws -> [PhotoAlbum]
     func fetchFolders(parentID: Int?, space: PhotoSpace) async throws -> [PhotoFolder]
     func fetchPeople(space: PhotoSpace) async throws -> [PhotoPerson]
-    func favoriteIDs() async throws -> Set<Int>
-    func setFavorite(itemID: Int, favorite: Bool) async throws
-    func searchItems(keyword: String, offset: Int, limit: Int) async throws -> ItemPage
+    func favoriteIDs(space: PhotoSpace) async throws -> Set<Int>
+    func setFavorite(itemID: Int, space: PhotoSpace, favorite: Bool) async throws
+    func searchItems(keyword: String, space: PhotoSpace,
+                     offset: Int, limit: Int) async throws -> ItemPage
 
     func thumbnailData(for item: PhotoItem, size: ThumbnailSize) async throws -> Data
     func originalData(for item: PhotoItem) async throws -> Data

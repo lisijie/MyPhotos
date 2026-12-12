@@ -49,7 +49,7 @@ struct PeopleGalleryView: View {
             guard model.people.isEmpty else { return }
             isRefreshing = true
             if let service = model.service,
-               let people = try? await service.fetchPeople(space: .personal) {
+               let people = try? await service.fetchPeople(space: .team) {
                 model.replacePeople(people)
             }
             isRefreshing = false
@@ -173,12 +173,14 @@ struct InspectorView: View {
                 }
 
                 HStack(spacing: 8) {
-                    InspectorAction(
-                        icon: model.isFavorite(item) ? "heart.fill" : "heart",
-                        label: model.isFavorite(item) ? "已收藏" : "收藏",
-                        tint: model.isFavorite(item) ? Color(hex: 0xFF5A7A) : nil
-                    ) {
-                        model.toggleFavorite(item)
+                    if model.favoritesAvailable {
+                        InspectorAction(
+                            icon: model.isFavorite(item) ? "heart.fill" : "heart",
+                            label: model.isFavorite(item) ? "已收藏" : "收藏",
+                            tint: model.isFavorite(item) ? Color(hex: 0xFF5A7A) : nil
+                        ) {
+                            model.toggleFavorite(item)
+                        }
                     }
                     InspectorAction(icon: "arrow.down.to.line", label: "导出") {
                         model.selectOnly(item)
@@ -225,7 +227,9 @@ struct InspectorView: View {
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                 Divider().opacity(0.4)
-                InspectorAction(icon: "heart", label: "收藏所选") { model.favoriteSelected() }
+                if model.favoritesAvailable {
+                    InspectorAction(icon: "heart", label: "收藏所选") { model.favoriteSelected() }
+                }
                 InspectorAction(icon: "arrow.down.to.line", label: "导出所选…") { model.exportSelected() }
                 InspectorAction(icon: "xmark", label: "取消选择") { model.clearSelection() }
                 Divider().opacity(0.4)

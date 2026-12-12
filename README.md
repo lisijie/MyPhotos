@@ -3,7 +3,7 @@
 <p align="center"><img src="docs/icon.png" width="120" alt="MyPhotos icon" /></p>
 
 <p align="center"><b>为群晖 Synology Photos 打造的原生 macOS 客户端</b><br/>
-SwiftUI · 界面参考 macOS 照片 App · 支持个人空间与共享空间</p>
+SwiftUI · 界面参考 macOS 照片 App · 直接以共享空间为图库</p>
 
 <p align="center"><img src="docs/screenshots/timeline.png" alt="时间线" /></p>
 
@@ -25,14 +25,13 @@ Synology Photos Web API，在 Mac 上提供接近系统「照片」App 的浏览
 - 密码保存在 macOS 钥匙串；可选自动登录；退出登录会删除保存的密码。
 - 「浏览演示图库」无需网络即可打开完整的离线示例。
 
-### 图库浏览
-- **时间线**：按年 / 月 / 日分组的粘性分组网格，滚动加载更多。
-- **共享空间**：读取 `SYNO.FotoTeam.*` 共享空间内容。
-- **相簿**：普通相簿与条件相簿；侧边栏显示封面与项目数量。
-- **文件夹**：自动展开个人空间文件夹树，保留层级缩进。
-- **人物**：读取 NAS 端人脸识别结果（演示模式使用彩色姓名头像）。
+### 图库浏览（全部来自共享空间）
+- **所有照片**：启动即进入共享空间时间线，按年 / 月 / 日分组，滚动加载更多。
+- **文件夹**：自动展开共享空间文件夹树，保留层级缩进。
+- **人物**：读取共享空间的人脸识别结果（演示模式使用彩色姓名头像）。
 - **收藏、最近添加**、**视频 / 照片 / 实况照片** 媒体类型筛选。
-- **搜索**：按文件名、地点、相机型号与描述搜索，结果同样按日期分组。
+- **搜索**：在共享空间中按文件名、地点、相机型号与描述搜索，结果按日期分组。
+- 已移除个人空间 / 共享空间的手动切换；个人相簿不在本客户端中展示。
 - 网格缩放滑杆、前进/后退历史、右键菜单、悬浮信息、实况/视频时长角标。
 - 支持单选、⌘ 多选、⇧ 连选、全选与批量操作。
 
@@ -41,7 +40,7 @@ Synology Photos Web API，在 Mac 上提供接近系统「照片」App 的浏览
 - 先加载大尺寸缩略图，再在后台渐进加载原图；原图下载失败时自动回退大图。
 - 双指缩放、拖拽平移、双击 1×/2.4× 切换；←/→ 切换照片，Esc 关闭。
 - 底部胶片带可快速跳转；`I` 打开右侧元数据面板，`F` 切换收藏。
-- 视频：优先使用 `SYNO.Foto.Streaming` 在线播放；失败时通过带鉴权的下载接口
+- 视频：优先使用 `SYNO.FotoTeam.Streaming` 在线播放；失败时通过带鉴权的下载接口
   保存原片到临时目录再播放，兼容更多 NAS 证书配置。
 - 演示模式视频提供带进度条和 Ken Burns 动效的预览。
 
@@ -81,11 +80,9 @@ Synology Photos Web API，在 Mac 上提供接近系统「照片」App 的浏览
 | --- | --- |
 | ![登录](docs/screenshots/login.png) | ![查看器](docs/screenshots/viewer.png) |
 
-| 人物 | 相簿 |
+| 人物 | 搜索 |
 | --- | --- |
-| ![人物](docs/screenshots/people.png) | ![相簿](docs/screenshots/album.png) |
-
-<p align="center"><img src="docs/screenshots/search.png" alt="搜索" /></p>
+| ![人物](docs/screenshots/people.png) | ![搜索](docs/screenshots/search.png) |
 
 <p align="center"><img src="docs/screenshots/settings.png" width="600" alt="设置" /></p>
 
@@ -94,8 +91,9 @@ Synology Photos Web API，在 Mac 上提供接近系统「照片」App 的浏览
 - macOS 14 Sonoma 或更高版本。
 - 构建建议使用 Xcode 15+ 与 Swift 5.9+（本项目在 Swift 6.4 / macOS 27 上开发）。
 - NAS 需要 DSM 7.x，并安装、启用了 **Synology Photos** 套件（不兼容旧版 Photo Station）。
-- 登录账号需要具备访问个人空间/共享空间的权限。
+- 登录账号需要具备访问共享空间的权限。
 - 若启用了两步验证，请准备好身份验证器。
+- 本客户端只读取共享空间；个人空间中的照片不会显示。
 
 ## 构建与运行
 
@@ -155,11 +153,13 @@ swift scripts/make_icon.swift
   `X-Syno-Token` 头。
 - 入口探测：依次请求 `/webapi/entry.cgi` 与 `/photo/webapi/entry.cgi`
   上的 `SYNO.Foto.Browse.Item`，选择可用入口。
-- 浏览：`SYNO.Foto.Browse.Item` / `Folder` / `Album` / `Person`、
-  `SYNO.FotoTeam.*`、`SYNO.Foto.Favorite`、`SYNO.Foto.Search.Search`。
-- 图片：`SYNO.Foto.Thumbnail`（`sm`/`m`/`xl`）；原图：
-  `SYNO.Foto.Download`，若返回 ZIP 会自动解包。
-- 视频：`SYNO.Foto.Streaming`；失败时回退 `SYNO.Foto.Download`。
+- 浏览：全部使用 `SYNO.FotoTeam.Browse.Item` / `Folder` / `Person` /
+  `RecentlyAdded`，时间线、文件夹、人物、媒体筛选均限定在共享空间。
+- 搜索：`SYNO.FotoTeam.Search.Search`；收藏：`SYNO.FotoTeam.Favorite`
+  （若 NAS 版本不支持该接口，收藏入口会自动隐藏）。
+- 图片：`SYNO.FotoTeam.Thumbnail`（`sm`/`m`/`xl`）；原图：
+  `SYNO.FotoTeam.Download`，若返回 ZIP 会自动解包。
+- 视频：`SYNO.FotoTeam.Streaming`；失败时回退 `SYNO.FotoTeam.Download`。
 - 会话过期（错误码 106/107/119）会自动重新登录并重试一次。
 
 接口实现参考了社区整理的非官方文档：
@@ -169,11 +169,11 @@ swift scripts/make_icon.swift
 
 ## 测试
 
-`Tests/MyPhotosCoreTests` 包含 36 个 XCTest，覆盖：
+`Tests/MyPhotosCoreTests` 包含 37 个 XCTest，覆盖：
 
-- `PhotoItem` / 相簿 / 文件夹 / 人物 / EXIF / GPS 的容错 JSON 解码；
+- `PhotoItem` / 文件夹 / 人物 / EXIF / GPS 的容错 JSON 解码；
 - 按年、月、日分组及中文标题；
-- 演示图库的分页、相簿、文件夹、人物、收藏、搜索、视频与缩略图；
+- 演示图库的分页、文件夹、人物、收藏、搜索、视频与缩略图；
 - 服务器地址规范化；
 - 基于 `URLProtocol` 的模拟 NAS HTTP 测试：登录参数、入口回退、
   OTP、错误密码、会话过期重登、缩略图/原图请求、收藏接口。
@@ -188,6 +188,9 @@ swift scripts/make_icon.swift
 
 - 目前是**只读 + 导出**客户端：不支持上传、删除、创建/编辑相簿、分享链接、
   共享相簿口令等写操作。
+- 客户端有意只展示共享空间：个人空间、个人相簿和需要口令的共享相簿不会出现。
+- 共享空间收藏依赖 NAS 侧的 `SYNO.FotoTeam.Favorite` 接口；部分 DSM 版本
+  没有该接口，此时收藏栏会隐藏，其他浏览功能不受影响。
 - 不支持 DSM 6 的 Photo Station；仅面向 DSM 7 + Synology Photos。
 - 不支持多账号同时登录；一个窗口对应一个已保存账号。
 - 人物识别结果完全依赖 NAS 端「人物」功能；未启用时人物页为空。
@@ -205,7 +208,7 @@ Sources/
     API/SynologyService.swift     # 登录、入口探测、浏览/搜索/缩略图/下载
     API/SynologyError.swift
     Models/PhotoItem.swift        # 容错解码的 API 模型
-    Models/Collections.swift      # 相簿、文件夹、人物
+    Models/Collections.swift      # 文件夹、人物（及核心相簿模型）
     Models/LibraryScope.swift
     Services/PhotoLibraryService.swift
     Services/ThumbnailStore.swift # 内存 + 磁盘缓存、并发去重
@@ -219,7 +222,7 @@ Sources/
     Components/                   # 主题、缩略图、元数据、搜索框
 Resources/
   Info.plist, AppIcon.icns
-Tests/MyPhotosCoreTests/        # 36 个单元/HTTP 测试
+Tests/MyPhotosCoreTests/        # 37 个单元/HTTP 测试
 scripts/
   build_app.sh                    # 构建并组装 .app
   make_icon.swift                 # 生成 AppIcon.icns
@@ -228,8 +231,8 @@ docs/screenshots/                 # README 截图
 
 ## 演示图库
 
-演示图库包含 84 个条目（照片/实况/视频）、7 个相簿、10 个文件夹、
-5 个人物和 10 个收藏。示例照片来自 Picsum/Unsplash，仅用于界面演示；
+演示图库包含 84 个条目（照片/实况/视频）、10 个共享空间文件夹、
+5 个人物和 10 个收藏，用于演示共享空间浏览。示例照片来自 Picsum/Unsplash，仅用于界面演示；
 完整摄影师名单见 [CREDITS.md](CREDITS.md)。登录页主视觉、App 图标与演示视频
 封面动效由本项目生成。
 

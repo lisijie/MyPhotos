@@ -15,9 +15,7 @@ enum SidebarItemID: Hashable {
     case favorites
     case recentlyAdded
     case people
-    case sharedSpace
     case media(MediaKind)
-    case album(id: Int, name: String)
     case folder(id: Int, name: String)
     case person(id: Int, name: String)
 }
@@ -60,8 +58,8 @@ final class AppModel {
 
     // Navigation
     private(set) var selectionID: SidebarItemID = .timeline
-    private(set) var currentScope: LibraryScope = .timeline(space: .personal)
-    private(set) var screenTitle = "时间线"
+    private(set) var currentScope: LibraryScope = .timeline(space: .team)
+    private(set) var screenTitle = "所有照片"
     private(set) var showPeopleGallery = false
     private(set) var history: [SidebarItemID] = [.timeline]
     private(set) var historyIndex = 0
@@ -75,10 +73,10 @@ final class AppModel {
     private(set) var isLoadingMore = false
     private(set) var hasMore = false
     private(set) var errorMessage: String?
-    private(set) var albums: [PhotoAlbum] = []
     private(set) var folderRows: [(folder: PhotoFolder, depth: Int)] = []
     private(set) var people: [PhotoPerson] = []
     private(set) var favorites: Set<Int> = []
+    private(set) var favoritesAvailable = true
 
     // Selection & presentation
     var selection: Set<String> = []
@@ -98,8 +96,7 @@ final class AppModel {
     private(set) var cacheUsage: Int64 = 0
     private(set) var isLoadingCatalogs = false
 
-    // Cover caches
-    private var albumCovers: [Int: NSImage] = [:]
+    // Cover cache
     private var personCovers: [Int: NSImage] = [:]
 
     private var loadGeneration = 0
@@ -301,8 +298,12 @@ final class AppModel {
         self.sessionState = .ready
         prepareInitialSelection()
         await loadCatalogs()
-        if let favorites = try? await service.favoriteIDs() {
-            self.favorites = favorites
+        do {
+            self.favorites = try await service.favoriteIDs(space: .team)
+            self.favoritesAvailable = true
+        } catch {
+            self.favorites = []
+            self.favoritesAvailable = false
         }
         await loadPage(reset: true)
         refreshCacheUsage()
@@ -322,8 +323,12 @@ final class AppModel {
         prepareInitialSelection()
         Task {
             await loadCatalogs()
-            if let ids = try? await service.favoriteIDs() {
-                favorites = ids
+            do {
+                favorites = try await service.favoriteIDs(space: .team)
+                favoritesAvailable = true
+            } catch {
+                favorites = []
+                favoritesAvailable = false
             }
             await loadPage(reset: true)
             refreshCacheUsage()
@@ -332,19 +337,18 @@ final class AppModel {
 
     private func prepareInitialSelection() {
         selectionID = .timeline
-        currentScope = .timeline(space: .personal)
-        screenTitle = "时间线"
+        currentScope = .timeline(space: .team)
+        screenTitle = "所有照片"
         showPeopleGallery = false
         selection = []
         lastSelectedKey = nil
         history = [.timeline]
         historyIndex = 0
         items = []
-        albums = []
         folderRows = []
         people = []
         favorites = []
-        albumCovers = [:]
+        favoritesAvailable = true
         personCovers = [:]
         viewer = nil
         searchText = ""
@@ -385,18 +389,17 @@ final class AppModel {
         isLoadingCatalogs = true
         defer { isLoadingCatalogs = false }
 
-        async let albumsTask = service.fetchAlbums()
-        async let foldersTask = service.fetchFolders(parentID: nil, space: .personal)
-        async let peopleTask = service.fetchPeople(space: .personal)
+        async let foldersTask = service.fetchFolders(parentID: nil, space: .team)
+        async let peopleTask = service.fetchPeople(space: .team)
 
-        albums = (try? await albumsTask) ?? []
         let roots = (try? await foldersTask) ?? []
         people = (try? await peopleTask) ?? []
 
-        await loadFolderTree(roots: roots, service: service)
+        await loadFolderTree(roots: roots, service: service, space: .team)
     }
 
-    private func loadFolderTree(roots: [PhotoFolder], service: any PhotoLibraryService) async {
+    private func loadFolderTree(roots: [PhotoFolder], service: any PhotoLibraryService,
+                                space: PhotoSpace) async {
         var all: [PhotoFolder] = roots
         var seen = Set(roots.map(\.id))
         var frontier = roots
@@ -408,7 +411,7 @@ final class AppModel {
             await withTaskGroup(of: [PhotoFolder].self) { group in
                 for parent in parents {
                     group.addTask {
-                        (try? await service.fetchFolders(parentID: parent.id, space: .personal)) ?? []
+                        (try? await service.fetchFolders(parentID: parent.id, space: space)) ?? []
                     }
                 }
                 for await children in group {
@@ -463,30 +466,30 @@ final class AppModel {
         case .people:
             showPeopleGallery = true
             screenTitle = "人物"
-            currentScope = .timeline(space: .personal)
+            currentScope = .timeline(space: .team)
             items = []
             totalCount = nil
             Task {
                 if people.isEmpty, let service {
-                    people = (try? await service.fetchPeople(space: .personal)) ?? []
+                    people = (try? await service.fetchPeople(space: .team)) ?? []
                 }
             }
         case .timeline:
-            configureScope(.timeline(space: .personal), title: "时间线")
-        case .sharedSpace:
-            configureScope(.timeline(space: .team), title: "共享空间")
+            configureScope(.timeline(space: .team), title: "所有照片")
         case .favorites:
-            configureScope(.favorites(space: .personal), title: "收藏")
+            guard favoritesAvailable else {
+                showToast("当前 NAS 的共享空间不支持收藏")
+                return
+            }
+            configureScope(.favorites(space: .team), title: "收藏")
         case .recentlyAdded:
-            configureScope(.recentlyAdded(space: .personal), title: "最近添加")
+            configureScope(.recentlyAdded(space: .team), title: "最近添加")
         case .media(let kind):
-            configureScope(.media(kind: kind, space: .personal), title: kind.displayName)
-        case .album(let id, let name):
-            configureScope(.album(id: id, name: name), title: name)
+            configureScope(.media(kind: kind, space: .team), title: kind.displayName)
         case .folder(let id, let name):
-            configureScope(.folder(id: id, name: name, space: .personal), title: name)
+            configureScope(.folder(id: id, name: name, space: .team), title: name)
         case .person(let id, let name):
-            configureScope(.person(id: id, name: name, space: .personal), title: name)
+            configureScope(.person(id: id, name: name, space: .team), title: name)
         }
     }
 
@@ -512,10 +515,6 @@ final class AppModel {
 
     func openPerson(_ person: PhotoPerson) {
         select(.person(id: person.id, name: person.displayName))
-    }
-
-    func openAlbum(_ album: PhotoAlbum) {
-        select(.album(id: album.id, name: album.name))
     }
 
     // MARK: - Loading
@@ -579,8 +578,14 @@ final class AppModel {
     func refresh() {
         Task {
             await loadCatalogs()
-            if let service, let ids = try? await service.favoriteIDs() {
-                favorites = ids
+            if let service {
+                do {
+                    favorites = try await service.favoriteIDs(space: .team)
+                    favoritesAvailable = true
+                } catch {
+                    favorites = []
+                    favoritesAvailable = false
+                }
             }
             await loadPage(reset: true)
             refreshCacheUsage()
@@ -616,6 +621,14 @@ final class AppModel {
         }
     }
 
+    /// Called directly by the native search field, avoiding SwiftUI binding
+    /// timing issues inside the toolbar.
+    func updateSearchText(_ value: String) {
+        guard value != searchText else { return }
+        searchText = value
+        searchTextChanged()
+    }
+
     func submitSearch() {
         searchTask?.cancel()
         let keyword = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -642,7 +655,8 @@ final class AppModel {
         selection = []
         lastSelectedKey = nil
         do {
-            let page = try await service.searchItems(keyword: keyword, offset: 0, limit: pageSize)
+            let page = try await service.searchItems(keyword: keyword, space: .team,
+                                                    offset: 0, limit: pageSize)
             guard generation == loadGeneration else { return }
             items = page.items
             totalCount = page.total ?? page.items.count
@@ -721,20 +735,21 @@ final class AppModel {
     // MARK: - Favorites
 
     func isFavorite(_ item: PhotoItem) -> Bool {
-        item.space == .personal && favorites.contains(item.id)
+        item.space == .team && favoritesAvailable && favorites.contains(item.id)
     }
 
     func toggleFavorite(_ item: PhotoItem) {
-        guard item.space == .personal else {
-            showToast("共享空间的收藏需要在 NAS 中管理")
+        guard favoritesAvailable else {
+            showToast("当前 NAS 的共享空间不支持收藏")
             return
         }
+        guard item.space == .team else { return }
         guard let service else { return }
         let target = !favorites.contains(item.id)
         if target { favorites.insert(item.id) } else { favorites.remove(item.id) }
         Task {
             do {
-                try await service.setFavorite(itemID: item.id, favorite: target)
+                try await service.setFavorite(itemID: item.id, space: .team, favorite: target)
                 if case .favorites = currentScope, !target {
                     await loadPage(reset: true)
                 }
@@ -746,9 +761,13 @@ final class AppModel {
     }
 
     func favoriteSelected() {
-        let selected = selectedItems.filter { $0.space == .personal }
+        guard favoritesAvailable else {
+            showToast("当前 NAS 的共享空间不支持收藏")
+            return
+        }
+        let selected = selectedItems.filter { $0.space == .team }
         guard !selected.isEmpty, let service else {
-            showToast("请选择个人空间中的照片")
+            showToast("请选择共享空间中的照片")
             return
         }
         let allFavorite = selected.allSatisfy { favorites.contains($0.id) }
@@ -759,7 +778,7 @@ final class AppModel {
         Task {
             for item in selected {
                 do {
-                    try await service.setFavorite(itemID: item.id, favorite: target)
+                    try await service.setFavorite(itemID: item.id, space: .team, favorite: target)
                 } catch {
                     for item in selected {
                         if target { favorites.remove(item.id) } else { favorites.insert(item.id) }
@@ -777,15 +796,6 @@ final class AppModel {
 
     // MARK: - Album/person covers
 
-    func coverImage(for album: PhotoAlbum) async -> NSImage? {
-        if let image = albumCovers[album.id] { return image }
-        guard let service, let store else { return nil }
-        guard let first = try? await service.albumCover(for: album) else { return nil }
-        guard let image = await store.image(for: first, size: .small) else { return nil }
-        albumCovers[album.id] = image
-        return image
-    }
-
     func coverImage(for person: PhotoPerson) async -> NSImage? {
         if let image = personCovers[person.id] { return image }
         guard let service, let store else { return nil }
@@ -794,7 +804,7 @@ final class AppModel {
             item = cover
         } else {
             item = try? await service.fetchItems(
-                scope: .person(id: person.id, name: person.displayName, space: .personal),
+                scope: .person(id: person.id, name: person.displayName, space: .team),
                 offset: 0, limit: 1
             ).items.first
         }

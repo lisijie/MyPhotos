@@ -91,7 +91,7 @@ struct SettingsView: View {
                 }
                 Section("操作") {
                     Button("刷新资料库") { model.refresh() }
-                    Button("重新载入相簿与文件夹") {
+                    Button("重新载入文件夹与人物") {
                         Task { await model.loadCatalogs() }
                     }
                     Button("退出登录", role: .destructive) {

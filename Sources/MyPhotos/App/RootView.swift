@@ -127,8 +127,7 @@ struct MainLibraryView: View {
                 ToolbarSearchField(
                     text: $model.searchText,
                     focusToken: model.searchFocusToken,
-                    onSubmit: { model.submitSearch() },
-                    onClear: { model.cancelSearch() }
+                    onTextChange: { model.updateSearchText($0) }
                 )
 
                 Button {
@@ -192,9 +191,6 @@ struct MainLibraryView: View {
         .onChange(of: model.viewerRequestToken) { _, _ in
             guard model.viewer != nil else { return }
             openWindow(id: "viewer")
-        }
-        .onChange(of: model.searchText) { _, _ in
-            model.searchTextChanged()
         }
     }
 }

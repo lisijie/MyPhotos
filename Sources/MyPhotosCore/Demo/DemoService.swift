@@ -35,10 +35,10 @@ public actor DemoService: PhotoLibraryService {
             }
         case .album(let id, _):
             all = library.items(forAlbum: id)
-        case .folder(let id, _, _):
-            all = library.items(forFolder: id)
-        case .person(let id, _, _):
-            all = library.items(forPerson: id)
+        case .folder(let id, _, let space):
+            all = itemsInSpace(library.items(forFolder: id), space: space)
+        case .person(let id, _, let space):
+            all = itemsInSpace(library.items(forPerson: id), space: space)
         case .media(let kind, let space):
             let base = library.allItems(space: space)
             switch kind {
@@ -47,7 +47,7 @@ public actor DemoService: PhotoLibraryService {
             case .live: all = base.filter { $0.isLivePhoto }
             }
         case .search(let keyword):
-            all = library.allItems(space: .personal).filter { item in
+            all = library.allItems(space: .team).filter { item in
                 let needle = keyword.lowercased()
                 guard !needle.isEmpty else { return true }
                 return item.filename.lowercased().contains(needle)
@@ -66,10 +66,14 @@ public actor DemoService: PhotoLibraryService {
 
     public func fetchFolders(parentID: Int?, space: PhotoSpace) async throws -> [PhotoFolder] {
         try await simulateLatency()
-        if parentID == nil {
-            return library.folders.filter { $0.parentID == nil }
+        let folders = parentID == nil
+            ? library.folders.filter { $0.parentID == nil }
+            : library.folders.filter { $0.parentID == parentID }
+        return folders.map { folder in
+            var copy = folder
+            copy.space = space
+            return copy
         }
-        return library.folders.filter { $0.parentID == parentID }
     }
 
     public func fetchPeople(space: PhotoSpace) async throws -> [PhotoPerson] {
@@ -77,16 +81,17 @@ public actor DemoService: PhotoLibraryService {
         return library.people
     }
 
-    public func favoriteIDs() async throws -> Set<Int> {
+    public func favoriteIDs(space: PhotoSpace) async throws -> Set<Int> {
         favorites
     }
 
-    public func setFavorite(itemID: Int, favorite: Bool) async throws {
+    public func setFavorite(itemID: Int, space: PhotoSpace, favorite: Bool) async throws {
         try await simulateLatency(milliseconds: 40)
         if favorite { favorites.insert(itemID) } else { favorites.remove(itemID) }
     }
 
-    public func searchItems(keyword: String, offset: Int, limit: Int) async throws -> ItemPage {
+    public func searchItems(keyword: String, space: PhotoSpace,
+                            offset: Int, limit: Int) async throws -> ItemPage {
         try await fetchItems(scope: .search(keyword: keyword), offset: offset, limit: limit)
     }
 
@@ -156,6 +161,15 @@ public actor DemoService: PhotoLibraryService {
             imageCache.removeValue(forKey: removed)
         }
         return data
+    }
+
+    private func itemsInSpace(_ items: [PhotoItem], space: PhotoSpace) -> [PhotoItem] {
+        items.map { item in
+            var copy = item
+            copy.space = space
+            copy.cacheNamespace = item.cacheNamespace
+            return copy
+        }
     }
 
     private func makePage(_ all: [PhotoItem], offset: Int, limit: Int) -> ItemPage {

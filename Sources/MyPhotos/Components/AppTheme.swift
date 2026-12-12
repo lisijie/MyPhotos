@@ -130,30 +130,6 @@ struct RemoteThumbnail: View {
     }
 }
 
-struct CoverThumbnail: View {
-    let image: NSImage?
-    var size: CGFloat = 26
-    var seed: Int = 0
-
-    var body: some View {
-        ZStack {
-            if let image {
-                Image(nsImage: image)
-                    .resizable()
-                    .aspectRatio(contentMode: .fill)
-            } else {
-                PhotoPlaceholder(seed: seed, compact: true)
-            }
-        }
-        .frame(width: size, height: size)
-        .clipShape(RoundedRectangle(cornerRadius: max(4, size * 0.2), style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: max(4, size * 0.2), style: .continuous)
-                .strokeBorder(.white.opacity(0.12), lineWidth: 0.5)
-        )
-    }
-}
-
 struct GridSectionHeader: View {
     let section: DateSection
     var body: some View {

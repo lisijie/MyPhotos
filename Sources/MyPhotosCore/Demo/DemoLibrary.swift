@@ -15,7 +15,6 @@ public final class DemoLibrary: @unchecked Sendable {
     private let folderItems: [Int: [Int]]
     private let albumItems: [Int: [Int]]
     private let personItems: [Int: [Int]]
-    private let teamItemIDs: Set<Int>
     private let itemsByID: [Int: PhotoItem]
 
     private init() {
@@ -84,7 +83,6 @@ public final class DemoLibrary: @unchecked Sendable {
 
         var builtItems: [PhotoItem] = []
         var favoriteIDs: Set<Int> = []
-        var teamIDs: Set<Int> = []
         var folderIndexByItem: [Int: Int] = [:]
         var itemIndex = 0
 
@@ -172,7 +170,6 @@ public final class DemoLibrary: @unchecked Sendable {
                 )
                 item.additional?.favorite = itemIndex % 9 == 2
                 if itemIndex % 9 == 2 { favoriteIDs.insert(id) }
-                if itemIndex % 6 == 3 { teamIDs.insert(id) }
 
                 // Folder assignment: year folder, with special trips.
                 let year = calendar.component(.year, from: takenAt)
@@ -196,7 +193,6 @@ public final class DemoLibrary: @unchecked Sendable {
         let itemLookup = Dictionary(uniqueKeysWithValues: builtItems.map { ($0.id, $0) })
         self.items = builtItems
         self.itemsByID = itemLookup
-        self.teamItemIDs = teamIDs
         self.initialFavoriteIDs = favoriteIDs
 
         // Albums
@@ -304,7 +300,7 @@ public final class DemoLibrary: @unchecked Sendable {
         case .personal:
             return items
         case .team:
-            return items.filter { teamItemIDs.contains($0.id) }.map {
+            return items.map {
                 var copy = $0
                 copy.space = .team
                 return copy
@@ -332,7 +328,7 @@ public final class DemoLibrary: @unchecked Sendable {
 
     public func album(id: Int) -> PhotoAlbum? { albumsByID[id] }
 
-    public func teamCount() -> Int { teamItemIDs.count }
+    public func teamCount() -> Int { items.count }
 
     public func coverItem(forAlbum id: Int) -> PhotoItem? {
         items(forAlbum: id).first

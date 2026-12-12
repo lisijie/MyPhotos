@@ -36,8 +36,7 @@ public actor SynologyService: PhotoLibraryService {
     private var sid: String?
     private var synoToken: String?
     private var loginTask: Task<Void, Error>?
-    private var favoriteCache: Set<Int>?
-    private var favoritesAPIAvailable = true
+    private var favoriteCache: [PhotoSpace: Set<Int>] = [:]
 
     // MARK: - Init
 
@@ -145,7 +144,7 @@ public actor SynologyService: PhotoLibraryService {
         sid = nil
         synoToken = nil
         photoRoot = nil
-        favoriteCache = nil
+        favoriteCache = [:]
 
         var lastError: Error = SynologyAuthError.invalidServer
         for root in roots {
@@ -190,7 +189,6 @@ public actor SynologyService: PhotoLibraryService {
                         }
                     }
                     if photoRoot == nil { photoRoot = root }
-                    favoritesAPIAvailable = true
                     return
                 }
 
@@ -274,7 +272,7 @@ public actor SynologyService: PhotoLibraryService {
         sid = nil
         synoToken = nil
         photoRoot = nil
-        favoriteCache = nil
+        favoriteCache = [:]
     }
 
     // MARK: - Browsing
@@ -316,7 +314,8 @@ public actor SynologyService: PhotoLibraryService {
         case .recentlyAdded(let space):
             return try await recentlyAddedPage(space: space, offset: offset, limit: limit)
         case .search(let keyword):
-            return try await searchItems(keyword: keyword, offset: offset, limit: limit)
+            return try await searchItems(keyword: keyword, space: .team,
+                                         offset: offset, limit: limit)
         }
     }
 
@@ -372,7 +371,8 @@ public actor SynologyService: PhotoLibraryService {
         }
     }
 
-    public func searchItems(keyword: String, offset: Int, limit: Int) async throws -> ItemPage {
+    public func searchItems(keyword: String, space: PhotoSpace,
+                            offset: Int, limit: Int) async throws -> ItemPage {
         try await ensureLoggedIn()
         let trimmed = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
@@ -380,7 +380,7 @@ public actor SynologyService: PhotoLibraryService {
         }
         func perform(_ term: String) async throws -> ItemListPayload {
             try await apiData(
-                api: "SYNO.Foto.Search.Search", method: "list_item",
+                api: "\(space.apiPrefix).Search.Search", method: "list_item",
                 params: [
                     "offset": String(offset), "limit": String(limit),
                     "keyword": term, "additional": Self.additionalJSON,
@@ -392,7 +392,7 @@ public actor SynologyService: PhotoLibraryService {
             if (payload.list ?? []).isEmpty && !trimmed.isEmpty {
                 payload = try await perform(trimmed)
             }
-            let items = decorate(payload.list ?? [], space: .personal)
+            let items = decorate(payload.list ?? [], space: space)
             let total = payload.total
             let hasMore = total.map { offset + items.count < $0 } ?? (items.count >= limit)
             return ItemPage(items: items, total: total, hasMore: hasMore, offset: offset)
@@ -403,34 +403,36 @@ public actor SynologyService: PhotoLibraryService {
 
     // MARK: - Favorites
 
-    public func favoriteIDs() async throws -> Set<Int> {
-        if let favoriteCache { return favoriteCache }
+    public func favoriteIDs(space: PhotoSpace) async throws -> Set<Int> {
+        if let cached = favoriteCache[space] { return cached }
         try await ensureLoggedIn()
-        guard favoritesAPIAvailable else { return [] }
+        let api = space == .team ? "SYNO.FotoTeam.Favorite" : "SYNO.Foto.Favorite"
         do {
             let payload: ItemListPayload = try await apiData(
-                api: "SYNO.Foto.Favorite", method: "list",
+                api: api, method: "list",
                 params: ["offset": "0", "limit": "2000"]
             )
             let ids = Set((payload.list ?? []).map(\.id))
-            favoriteCache = ids
+            favoriteCache[space] = ids
             return ids
-        } catch {
-            favoritesAPIAvailable = false
-            favoriteCache = []
-            return []
+        } catch let error as DSMServerError where [102, 103, 104, 105].contains(error.code) {
+            throw PhotoLibraryError.unsupported("共享空间收藏")
         }
     }
 
-    public func setFavorite(itemID: Int, favorite: Bool) async throws {
+    public func setFavorite(itemID: Int, space: PhotoSpace, favorite: Bool) async throws {
         try await ensureLoggedIn()
-        try await apiSuccess(
-            api: "SYNO.Foto.Browse.Item", method: "set_favorite",
-            params: ["id": "[\(itemID)]", "favorite": favorite ? "true" : "false"]
-        )
-        var ids = favoriteCache ?? []
+        let api = "\(space.apiPrefix).Browse.Item"
+        let params = ["id": "[\(itemID)]", "favorite": favorite ? "true" : "false"]
+        do {
+            try await apiSuccess(api: api, method: "set_favorite", params: params)
+        } catch let error as DSMServerError where error.code == 103 {
+            // Older Photos builds expose the favorite flag through `set`.
+            try await apiSuccess(api: api, method: "set", params: params)
+        }
+        var ids = favoriteCache[space] ?? []
         if favorite { ids.insert(itemID) } else { ids.remove(itemID) }
-        favoriteCache = ids
+        favoriteCache[space] = ids
     }
 
     // MARK: - Item listing helpers
@@ -463,9 +465,6 @@ public actor SynologyService: PhotoLibraryService {
         )
         var items = decorate(payload.list ?? [], space: space)
         for index in items.indices { items[index].favorite = true }
-        if space == .personal, favoriteCache == nil {
-            favoriteCache = Set(items.map(\.id))
-        }
         let total = payload.total ?? payload.count
         let hasMore = total.map { offset + items.count < $0 } ?? (items.count >= limit)
         return ItemPage(items: items, total: total, hasMore: hasMore, offset: offset)
@@ -561,7 +560,7 @@ public actor SynologyService: PhotoLibraryService {
         if let exif = item.additional?.exif, !exif.isEmpty { return exif }
         try await ensureLoggedIn()
         let data = try await apiRawData(
-            api: "SYNO.Foto.Browse.Item", method: "get_exif",
+            api: "\(item.space.apiPrefix).Browse.Item", method: "get_exif",
             params: ["id": String(item.id)]
         )
         guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {

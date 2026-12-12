@@ -159,7 +159,6 @@ struct LibraryGridView: View {
         switch model.selectionID {
         case .favorites: return "heart"
         case .recentlyAdded: return "clock"
-        case .sharedSpace: return "person.2"
         case .media(.video): return "video"
         case .media(.live): return "livephoto"
         default: return "photo.on.rectangle.angled"
@@ -171,12 +170,10 @@ struct LibraryGridView: View {
         switch model.selectionID {
         case .favorites: return "还没有收藏的照片"
         case .recentlyAdded: return "最近没有新照片"
-        case .sharedSpace: return "共享空间中没有照片"
         case .media(.video): return "没有视频"
         case .media(.live): return "没有实况照片"
-        case .album: return "这个相簿是空的"
         case .folder: return "这个文件夹是空的"
-        default: return "这里还没有照片"
+        default: return "共享空间中还没有照片"
         }
     }
 
@@ -184,7 +181,6 @@ struct LibraryGridView: View {
         if model.isSearchActive { return "试试其他关键词，或按名称、地点、相机型号搜索。" }
         switch model.selectionID {
         case .favorites: return "在照片上点击心形按钮即可收藏。"
-        case .sharedSpace: return "如果 NAS 尚未启用共享空间，这里会保持为空。"
         default: return nil
         }
     }
@@ -205,6 +201,7 @@ struct SelectionBar: View {
                 Label("收藏", systemImage: "heart")
             }
             .buttonStyle(.borderless)
+            .disabled(!model.favoritesAvailable)
             Button {
                 model.exportSelected()
             } label: {
@@ -281,7 +278,7 @@ struct PhotoCell: View {
             }
         }
         .overlay(alignment: .topTrailing) {
-            if favorite || hovered {
+            if model.favoritesAvailable && (favorite || hovered) {
                 favoriteButton.padding(7)
             }
         }
@@ -370,7 +367,9 @@ struct PhotoCell: View {
         Button("打开") { model.openViewer(item) }
         Button("显示信息") { model.inspect(item) }
         Divider()
-        Button(favorite ? "取消收藏" : "收藏") { model.toggleFavorite(item) }
+        if model.favoritesAvailable {
+            Button(favorite ? "取消收藏" : "收藏") { model.toggleFavorite(item) }
+        }
         Button("导出…") {
             model.selectOnly(item)
             model.exportSelected()

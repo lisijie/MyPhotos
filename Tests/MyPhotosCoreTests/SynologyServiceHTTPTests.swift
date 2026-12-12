@@ -357,6 +357,70 @@ final class SynologyServiceHTTPTests: XCTestCase {
         XCTAssertEqual(downloadParams["_sid"], "SID123")
     }
 
+    func testSharedSpaceSearchFavoritesAndItems() async throws {
+        var searchAPIs: [String] = []
+        var favoriteAPIs: [String] = []
+        var setFavoriteAPI: String?
+        MockURLProtocol.handler = { request in
+            let params = MockURLProtocol.queryItems(request)
+            let api = params["api"] ?? ""
+            if request.url?.path.hasSuffix("/auth.cgi") == true {
+                return MockURLProtocol.json(self.loginSuccess(), for: request)
+            }
+            if params["method"] == "set_favorite" {
+                setFavoriteAPI = api
+                return MockURLProtocol.json(["success": true, "data": [:]], for: request)
+            }
+            switch api {
+            case "SYNO.Foto.Browse.Item":
+                return MockURLProtocol.json(
+                    self.listResponse([self.itemJSON(id: 11, filename: "SHARED_1.JPG")]),
+                    for: request
+                )
+            case "SYNO.FotoTeam.Browse.Item":
+                return MockURLProtocol.json(
+                    self.listResponse([self.itemJSON(id: 12, filename: "SHARED_2.JPG")]),
+                    for: request
+                )
+            case "SYNO.FotoTeam.Search.Search":
+                searchAPIs.append(api)
+                return MockURLProtocol.json(
+                    self.listResponse([self.itemJSON(id: 13, filename: "SHARED_SEARCH.JPG")]),
+                    for: request
+                )
+            case "SYNO.FotoTeam.Favorite":
+                favoriteAPIs.append(api)
+                return MockURLProtocol.json(
+                    self.listResponse([self.itemJSON(id: 14, filename: "SHARED_FAV.JPG", favorite: true)]),
+                    for: request
+                )
+            default:
+                return MockURLProtocol.json(["success": false, "error": ["code": 102]], for: request)
+            }
+        }
+
+        let service = try makeService()
+        try await service.authenticate()
+
+        let timeline = try await service.fetchItems(scope: .timeline(space: .team),
+                                                   offset: 0, limit: 10)
+        XCTAssertEqual(timeline.items.first?.filename, "SHARED_2.JPG")
+        XCTAssertTrue(timeline.items.allSatisfy { $0.space == .team })
+
+        let search = try await service.searchItems(keyword: "SHARED", space: .team,
+                                                  offset: 0, limit: 10)
+        XCTAssertEqual(search.items.first?.filename, "SHARED_SEARCH.JPG")
+        XCTAssertEqual(search.items.first?.space, .team)
+        XCTAssertEqual(searchAPIs, ["SYNO.FotoTeam.Search.Search"])
+
+        let favorites = try await service.favoriteIDs(space: .team)
+        XCTAssertEqual(favorites, [14])
+        XCTAssertEqual(favoriteAPIs, ["SYNO.FotoTeam.Favorite"])
+
+        try await service.setFavorite(itemID: 14, space: .team, favorite: true)
+        XCTAssertEqual(setFavoriteAPI, "SYNO.FotoTeam.Browse.Item")
+    }
+
     func testFavorites() async throws {
         var favoriteListCalls = 0
         var setFavoriteParams: [String: String] = [:]
@@ -384,16 +448,16 @@ final class SynologyServiceHTTPTests: XCTestCase {
 
         let service = try makeService()
         try await service.authenticate()
-        let ids = try await service.favoriteIDs()
+        let ids = try await service.favoriteIDs(space: .personal)
         XCTAssertEqual(ids, Set([1, 2]))
         XCTAssertEqual(favoriteListCalls, 1)
 
-        try await service.setFavorite(itemID: 3, favorite: true)
+        try await service.setFavorite(itemID: 3, space: .personal, favorite: true)
         XCTAssertEqual(setFavoriteParams["api"], "SYNO.Foto.Browse.Item")
         XCTAssertEqual(setFavoriteParams["method"], "set_favorite")
         XCTAssertEqual(setFavoriteParams["id"], "[3]")
         XCTAssertEqual(setFavoriteParams["favorite"], "true")
-        let updated = try await service.favoriteIDs()
+        let updated = try await service.favoriteIDs(space: .personal)
         XCTAssertTrue(updated.contains(3))
     }
 }

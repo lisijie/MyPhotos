@@ -58,7 +58,7 @@ struct AppCommands: Commands {
                 model.favoriteSelected()
             }
             .keyboardShortcut("l", modifiers: .command)
-            .disabled(model.selection.isEmpty)
+            .disabled(model.selection.isEmpty || !model.favoritesAvailable)
 
             Button("导出…") {
                 model.exportSelected()
