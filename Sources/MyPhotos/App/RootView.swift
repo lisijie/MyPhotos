@@ -113,6 +113,7 @@ struct MainLibraryView: View {
             }
 
             ToolbarItemGroup(placement: .primaryAction) {
+                HStack(spacing: 14) {
                 if !model.showPeopleGallery {
                     HStack(spacing: 5) {
                         Image(systemName: "photo")
@@ -134,6 +135,7 @@ struct MainLibraryView: View {
                     onTextChange: { model.updateSearchText($0) }
                 )
 
+                HStack(spacing: 5) {
                 Button {
                     model.exportSelected()
                 } label: {
@@ -198,6 +200,8 @@ struct MainLibraryView: View {
                     Image(systemName: "ellipsis.circle")
                 }
                 .help("更多")
+                }
+                }
             }
         }
         .onChange(of: model.isViewerOpen) { _, isOpen in
