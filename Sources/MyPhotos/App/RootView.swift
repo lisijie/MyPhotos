@@ -114,7 +114,7 @@ struct MainLibraryView: View {
 
             ToolbarItemGroup(placement: .primaryAction) {
                 HStack(spacing: 14) {
-                if !model.showPeopleGallery {
+                if !model.showPeopleGallery && !model.isViewerOpen {
                     HStack(spacing: 5) {
                         Image(systemName: "photo")
                             .font(.system(size: 9))
@@ -136,6 +136,25 @@ struct MainLibraryView: View {
                 )
 
                 HStack(spacing: 5) {
+                if model.isViewerOpen, model.favoritesAvailable {
+                    Button {
+                        model.toggleViewerFavorite()
+                    } label: {
+                        Image(systemName: (model.viewerItem.map { model.isFavorite($0) } ?? false)
+                              ? "heart.fill" : "heart")
+                    }
+                    .help("收藏/取消收藏 (F)")
+                }
+
+                Button {
+                    model.isViewerOpen
+                        ? model.viewerInfoVisible.toggle()
+                        : model.toggleInspector()
+                } label: {
+                    Image(systemName: "info.circle")
+                }
+                .help(model.isViewerOpen ? "显示查看器信息 (I)" : "显示信息 (⌘I)")
+
                 Button {
                     model.exportSelected()
                 } label: {
@@ -144,12 +163,29 @@ struct MainLibraryView: View {
                 .disabled(model.selection.isEmpty && model.viewerItem == nil)
                 .help("导出所选 (⇧⌘E)")
 
-                Button {
-                    model.toggleInspector()
-                } label: {
-                    Image(systemName: "info.circle")
+                if model.isViewerOpen {
+                    Button {
+                        model.toggleViewerFilmstrip()
+                    } label: {
+                        Image(systemName: model.viewerFilmstripVisible
+                              ? "rectangle.bottomthird.inset.filled" : "rectangle")
+                    }
+                    .help("显示/隐藏胶片带")
+
+                    Button {
+                        NSApp.keyWindow?.toggleFullScreen(nil)
+                    } label: {
+                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                    }
+                    .help("全屏")
+
+                    Button {
+                        model.closeViewer()
+                    } label: {
+                        Image(systemName: "xmark")
+                    }
+                    .help("关闭查看器 (Esc)")
                 }
-                .help("显示信息 (⌘I)")
 
                 Menu {
                     Button {
