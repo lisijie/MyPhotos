@@ -372,14 +372,86 @@ public actor SynologyService: PhotoLibraryService {
         guard !items.isEmpty else { return }
         try await ensureLoggedIn()
         var seen = Set<Int>()
-        let entries: [[String: Any]] = items.compactMap { item in
-            guard seen.insert(item.id).inserted else { return nil }
-            return ["id": item.id, "type": item.isVideo ? "video" : "photo"]
+        let unique = items.filter { seen.insert($0.id).inserted }
+        let typed: [[String: Any]] = unique.map {
+            ["id": $0.id, "type": $0.type.rawValue]
         }
-        let itemJSON = try Self.jsonString(entries)
+        let asPhoto: [[String: Any]] = unique.map {
+            ["id": $0.id, "type": $0.isVideo ? "video" : "photo"]
+        }
+        let ids = unique.map(\.id)
+        let variants: [[String: String]] = [
+            ["version": "1", "id": String(albumID), "item": try Self.jsonString(typed)],
+            ["version": "1", "id": String(albumID), "item": try Self.jsonString(asPhoto)],
+            ["version": "1", "id": String(albumID), "item": try Self.jsonString(ids)],
+            ["version": "1", "id": String(albumID), "ids": try Self.jsonString(ids)],
+        ]
+        var lastError: Error?
+        for params in variants {
+            do {
+                try await apiSuccess(
+                    api: "SYNO.Foto.Browse.NormalAlbum", method: "add_item", params: params
+                )
+                return
+            } catch {
+                lastError = error
+            }
+        }
+        throw lastError ?? PhotoLibraryError.invalidResponse
+    }
+
+    public func removeItemsFromAlbum(_ albumID: Int, items: [PhotoItem]) async throws {
+        guard !items.isEmpty else { return }
+        try await ensureLoggedIn()
+        var seen = Set<Int>()
+        let unique = items.filter { seen.insert($0.id).inserted }
+        let typed: [[String: Any]] = unique.map {
+            ["id": $0.id, "type": $0.type.rawValue]
+        }
+        let ids = unique.map(\.id)
+        let variants: [[String: String]] = [
+            ["version": "1", "id": String(albumID), "item": try Self.jsonString(typed)],
+            ["version": "1", "id": String(albumID), "item": try Self.jsonString(ids)],
+            ["version": "1", "id": String(albumID), "ids": try Self.jsonString(ids)],
+        ]
+        var lastError: Error?
+        for params in variants {
+            do {
+                try await apiSuccess(
+                    api: "SYNO.Foto.Browse.NormalAlbum", method: "delete_item", params: params
+                )
+                return
+            } catch {
+                lastError = error
+            }
+        }
+        throw lastError ?? PhotoLibraryError.invalidResponse
+    }
+
+    public func renameAlbum(_ albumID: Int, name: String) async throws {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { throw PhotoLibraryError.server(message: "相册名称不能为空。") }
+        try await ensureLoggedIn()
+        let quoted = String(try Self.jsonString([trimmed]).dropFirst().dropLast())
+        do {
+            try await apiSuccess(
+                api: "SYNO.Foto.Browse.Album", method: "set_name",
+                params: ["version": "1", "id": String(albumID), "name": trimmed]
+            )
+        } catch {
+            try await apiSuccess(
+                api: "SYNO.Foto.Browse.Album", method: "set_name",
+                params: ["version": "1", "id": String(albumID), "name": quoted]
+            )
+        }
+    }
+
+    public func deleteAlbum(_ albumID: Int) async throws {
+        try await ensureLoggedIn()
+        let ids = try Self.jsonString([albumID])
         try await apiSuccess(
-            api: "SYNO.Foto.Browse.NormalAlbum", method: "add_item",
-            params: ["version": "1", "id": String(albumID), "item": itemJSON]
+            api: "SYNO.Foto.Browse.Album", method: "delete",
+            params: ["version": "5", "id": ids]
         )
     }
 

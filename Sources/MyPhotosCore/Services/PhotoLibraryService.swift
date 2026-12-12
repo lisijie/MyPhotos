@@ -15,7 +15,10 @@ public protocol PhotoLibraryService: AnyObject, Sendable {
     func setFavorite(itemID: Int, space: PhotoSpace, favorite: Bool) async throws
     func deleteItems(_ items: [PhotoItem]) async throws
     func addItemsToAlbum(_ albumID: Int, items: [PhotoItem]) async throws
+    func removeItemsFromAlbum(_ albumID: Int, items: [PhotoItem]) async throws
     func createAlbum(name: String, items: [PhotoItem]) async throws
+    func renameAlbum(_ albumID: Int, name: String) async throws
+    func deleteAlbum(_ albumID: Int) async throws
     func searchItems(keyword: String, space: PhotoSpace,
                      offset: Int, limit: Int) async throws -> ItemPage
 

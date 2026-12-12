@@ -37,6 +37,14 @@ struct SidebarView: View {
                             Image(systemName: "rectangle.stack")
                         }
                         .tag(SidebarItemID.album(id: album.id, name: album.name))
+                        .contextMenu {
+                            Button("重命名相册…") {
+                                model.promptRenameAlbum(album)
+                            }
+                            Button("删除相册…", role: .destructive) {
+                                model.promptDeleteAlbum(album)
+                            }
+                        }
                     }
                 }
             }

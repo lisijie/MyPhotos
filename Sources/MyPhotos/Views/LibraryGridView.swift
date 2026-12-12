@@ -298,6 +298,11 @@ struct PhotoCell: View {
         Button("添加到相册…") {
             model.prepareAddToAlbum(for: item)
         }
+        if model.currentAlbum != nil {
+            Button("从相册中移出") {
+                model.removeFromAlbum(for: item)
+            }
+        }
         Divider()
         Button("删除照片…", role: .destructive) {
             model.selectOnly(item)

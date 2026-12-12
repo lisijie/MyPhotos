@@ -634,6 +634,57 @@ final class SynologyServiceHTTPTests: XCTestCase {
         XCTAssertEqual(createParams["item"], "[200]")
     }
 
+    func testAlbumRenameDeleteAndRemoveItem() async throws {
+        var renameParams: [String: String] = [:]
+        var deleteParams: [String: String] = [:]
+        var removeParams: [String: String] = [:]
+        MockURLProtocol.handler = { request in
+            let params = MockURLProtocol.queryItems(request)
+            if request.url?.path.hasSuffix("/auth.cgi") == true {
+                return MockURLProtocol.json(self.loginSuccess(), for: request)
+            }
+            if params["api"] == "SYNO.Foto.Browse.Album" {
+                if params["method"] == "set_name" {
+                    renameParams = params
+                    return MockURLProtocol.json(["success": true, "data": [:]], for: request)
+                }
+                if params["method"] == "delete" {
+                    deleteParams = params
+                    return MockURLProtocol.json(["success": true, "data": [:]], for: request)
+                }
+            }
+            if params["api"] == "SYNO.Foto.Browse.NormalAlbum",
+               params["method"] == "delete_item" {
+                removeParams = params
+                return MockURLProtocol.json(["success": true, "data": [:]], for: request)
+            }
+            if params["api"] == "SYNO.FotoTeam.Browse.Item" {
+                return MockURLProtocol.json(
+                    self.listResponse([self.itemJSON(id: 300, filename: "IN_ALBUM.JPG")]),
+                    for: request
+                )
+            }
+            return MockURLProtocol.json(["success": false, "error": ["code": 102]], for: request)
+        }
+
+        let service = try makeService()
+        try await service.authenticate()
+        let page = try await service.fetchItems(scope: .timeline(space: .team),
+                                                offset: 0, limit: 10)
+        let item = try XCTUnwrap(page.items.first)
+        try await service.removeItemsFromAlbum(77, items: [item])
+        XCTAssertEqual(removeParams["version"], "1")
+        XCTAssertEqual(removeParams["id"], "77")
+        XCTAssertTrue(removeParams["item"]?.contains("300") == true)
+
+        try await service.renameAlbum(77, name: "新名字")
+        XCTAssertEqual(renameParams["name"], "新名字")
+        XCTAssertEqual(renameParams["id"], "77")
+
+        try await service.deleteAlbum(77)
+        XCTAssertEqual(deleteParams["id"], "[77]")
+    }
+
     func testFavorites() async throws {
         var favoriteListCalls = 0
         var setFavoriteParams: [String: String] = [:]

@@ -102,6 +102,7 @@ final class AppModel {
     private(set) var albumItemsToAdd: [PhotoItem] = []
     private(set) var isAddingToAlbum = false
     private(set) var albumMutationError: String?
+    private(set) var isMutatingAlbum = false
     var toast: String?
 
     // Settings/cache
@@ -1102,6 +1103,100 @@ final class AppModel {
             } catch {
                 isAddingToAlbum = false
                 albumMutationError = "新建失败：\(error.localizedDescription)"
+            }
+        }
+    }
+
+    var currentAlbum: PhotoAlbum? {
+        guard case .album(let id, _) = currentScope else { return nil }
+        return albums.first { $0.id == id }
+    }
+
+    func removeFromAlbum(for item: PhotoItem) {
+        guard !isMutatingAlbum, let album = currentAlbum, let service else { return }
+        if !selection.contains(item.stableKey) { selectOnly(item) }
+        let targets = selectedItems.isEmpty ? [item] : selectedItems
+        guard !targets.isEmpty else { return }
+        isMutatingAlbum = true
+        Task {
+            do {
+                try await service.removeItemsFromAlbum(album.id, items: targets)
+                let keys = Set(targets.map(\.stableKey))
+                let removed = items.filter { keys.contains($0.stableKey) }.count
+                items.removeAll { keys.contains($0.stableKey) }
+                selection.subtract(keys)
+                if let totalCount { self.totalCount = max(0, totalCount - removed) }
+                await refreshAlbums()
+                isMutatingAlbum = false
+                showToast("已从「\(album.name)」移出 \(targets.count) 项")
+            } catch {
+                isMutatingAlbum = false
+                errorMessage = "移出相册失败：\(error.localizedDescription)"
+            }
+        }
+    }
+
+    func promptRenameAlbum(_ album: PhotoAlbum) {
+        guard !isMutatingAlbum else { return }
+        let alert = NSAlert()
+        alert.messageText = "重命名相册"
+        alert.informativeText = "输入新的相册名称。"
+        alert.addButton(withTitle: "保存")
+        alert.addButton(withTitle: "取消")
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 280, height: 24))
+        field.stringValue = album.name
+        alert.accessoryView = field
+        alert.window.initialFirstResponder = field
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let name = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else {
+            errorMessage = "相册名称不能为空。"
+            return
+        }
+        guard let service else { return }
+        isMutatingAlbum = true
+        Task {
+            do {
+                try await service.renameAlbum(album.id, name: name)
+                await refreshAlbums()
+                if case .album(let id, _) = currentScope, id == album.id {
+                    currentScope = .album(id: id, name: name)
+                    selectionID = .album(id: id, name: name)
+                    screenTitle = name
+                }
+                isMutatingAlbum = false
+                showToast("相册已重命名为「\(name)」")
+            } catch {
+                isMutatingAlbum = false
+                errorMessage = "重命名失败：\(error.localizedDescription)"
+            }
+        }
+    }
+
+    func promptDeleteAlbum(_ album: PhotoAlbum) {
+        guard !isMutatingAlbum else { return }
+        let alert = NSAlert()
+        alert.messageText = "删除相册「\(album.name)」？"
+        alert.informativeText = "只会删除相册本身，相册中的照片仍会保留在照片库中。"
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: "删除相册")
+        alert.addButton(withTitle: "取消")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        guard let service else { return }
+        isMutatingAlbum = true
+        let wasCurrent = currentAlbum?.id == album.id
+        Task {
+            do {
+                try await service.deleteAlbum(album.id)
+                albums.removeAll { $0.id == album.id }
+                isMutatingAlbum = false
+                if wasCurrent {
+                    select(.timeline)
+                }
+                showToast("已删除相册「\(album.name)」")
+            } catch {
+                isMutatingAlbum = false
+                errorMessage = "删除相册失败：\(error.localizedDescription)"
             }
         }
     }

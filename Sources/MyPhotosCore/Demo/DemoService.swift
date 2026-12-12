@@ -113,6 +113,18 @@ public actor DemoService: PhotoLibraryService {
         throw PhotoLibraryError.unsupported("在演示库中新建相册")
     }
 
+    public func removeItemsFromAlbum(_ albumID: Int, items: [PhotoItem]) async throws {
+        throw PhotoLibraryError.unsupported("在演示库中移出相册")
+    }
+
+    public func renameAlbum(_ albumID: Int, name: String) async throws {
+        throw PhotoLibraryError.unsupported("在演示库中重命名相册")
+    }
+
+    public func deleteAlbum(_ albumID: Int) async throws {
+        throw PhotoLibraryError.unsupported("在演示库中删除相册")
+    }
+
     public func albumCover(for album: PhotoAlbum) async throws -> PhotoItem? {
         library.coverItem(forAlbum: album.id)
     }

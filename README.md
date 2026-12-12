@@ -54,6 +54,8 @@ Synology Photos Web API，在 Mac 上提供接近系统「照片」App 的浏览
 ### 信息、导出、删除与相册
 - 右键「添加到相册…」：可以把当前选中照片加入已有相册，或输入名称新建相册后加入。
 - 多选时右键任一已选照片，会把所有选中项一起加入。
+- 相册列表支持右键重命名和删除；删除相册不会删除其中的照片。
+- 相册照片列表支持右键「从相册中移出」，只解除相册关联，不删除文件。
 - 选中照片后按 `⌘⌫` 删除；会先弹出确认，确认后通过 `SYNO.FotoTeam.Browse.Item` v7 的 `delete` 删除。
 - 删除后从列表移除；查看器中删除当前照片会自动切到下一张或关闭。
 - 若共享文件夹启用了 DSM 回收站，可在回收站恢复；没有回收站时会永久删除。
@@ -203,7 +205,7 @@ swift scripts/make_icon.swift
 
 ## 测试
 
-`Tests/MyPhotosCoreTests` 包含 45 个 XCTest，覆盖：
+`Tests/MyPhotosCoreTests` 包含 46 个 XCTest，覆盖：
 
 - `PhotoItem` / 文件夹 / 人物 / EXIF / GPS 的容错 JSON 解码；
 - 按年、月、日分组及中文标题；
@@ -256,7 +258,7 @@ Sources/
     Components/                   # 主题、缩略图、元数据、搜索框
 Resources/
   Info.plist, AppIcon.icns
-Tests/MyPhotosCoreTests/        # 45 个单元/HTTP 测试
+Tests/MyPhotosCoreTests/        # 46 个单元/HTTP 测试
 scripts/
   build_app.sh                    # 构建并组装 .app
   make_icon.swift                 # 生成 AppIcon.icns
