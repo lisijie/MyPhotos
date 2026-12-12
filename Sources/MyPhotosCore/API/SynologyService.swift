@@ -448,24 +448,53 @@ public actor SynologyService: PhotoLibraryService {
     public func favoriteIDs(space: PhotoSpace) async throws -> Set<Int> {
         if let cached = favoriteCache[space] { return cached }
         try await ensureLoggedIn()
-        let api = space == .team ? "SYNO.FotoTeam.Favorite" : "SYNO.Foto.Favorite"
+        if space == .team {
+            // Photos 1.9.x has no SYNO.FotoTeam.Favorite list API. Shared
+            // favorites are queried through Browse.Item v7 with favorite_only.
+            var lastError: Error?
+            for params in [
+                ["version": "7", "offset": "0", "limit": "2000",
+                 "favorite_only": "true", "additional": Self.additionalJSON],
+                ["version": "7", "offset": "0", "limit": "2000",
+                 "favorite": "[true]", "additional": Self.additionalJSON],
+                ["version": "7", "offset": "0", "limit": "2000",
+                 "favorite": "true", "additional": Self.additionalJSON]
+            ] {
+                do {
+                    let payload: ItemListPayload = try await apiData(
+                        api: "SYNO.FotoTeam.Browse.Item", method: "list", params: params
+                    )
+                    let ids = Set((payload.list ?? []).map(\.id))
+                    favoriteCache[space] = ids
+                    return ids
+                } catch {
+                    lastError = error
+                }
+            }
+            if let error = lastError as? DSMServerError,
+               [102, 103, 104, 105].contains(error.code) {
+                throw PhotoLibraryError.unsupported("共享空间收藏")
+            }
+            throw lastError ?? PhotoLibraryError.unsupported("共享空间收藏")
+        }
         do {
             let payload: ItemListPayload = try await apiData(
-                api: api, method: "list",
+                api: "SYNO.Foto.Favorite", method: "list",
                 params: ["offset": "0", "limit": "2000"]
             )
             let ids = Set((payload.list ?? []).map(\.id))
             favoriteCache[space] = ids
             return ids
         } catch let error as DSMServerError where [102, 103, 104, 105].contains(error.code) {
-            throw PhotoLibraryError.unsupported("共享空间收藏")
+            throw PhotoLibraryError.unsupported("收藏")
         }
     }
 
     public func setFavorite(itemID: Int, space: PhotoSpace, favorite: Bool) async throws {
         try await ensureLoggedIn()
         let api = "\(space.apiPrefix).Browse.Item"
-        let params = ["id": "[\(itemID)]", "favorite": favorite ? "true" : "false"]
+        let params = ["version": "7", "id": "[\(itemID)]",
+                      "favorite": favorite ? "true" : "false"]
         do {
             try await apiSuccess(api: api, method: "set_favorite", params: params)
         } catch let error as DSMServerError where error.code == 103 {
@@ -500,9 +529,18 @@ public actor SynologyService: PhotoLibraryService {
     }
 
     private func favoritesPage(space: PhotoSpace, offset: Int, limit: Int) async throws -> ItemPage {
-        let api = space == .personal ? "SYNO.Foto.Favorite" : "SYNO.FotoTeam.Favorite"
+        if space == .team {
+            let page = try await listPage(
+                api: "SYNO.FotoTeam.Browse.Item", space: .team,
+                params: ["favorite_only": "true"], offset: offset, limit: limit
+            )
+            var items = page.items
+            for index in items.indices { items[index].favorite = true }
+            return ItemPage(items: items, total: page.total,
+                            hasMore: page.hasMore, offset: page.offset)
+        }
         let payload: ItemListPayload = try await apiData(
-            api: api, method: "list",
+            api: "SYNO.Foto.Favorite", method: "list",
             params: ["version": "2", "offset": String(offset), "limit": String(limit),
                      "additional": Self.additionalJSON]
         )
@@ -907,7 +945,7 @@ public actor SynologyService: PhotoLibraryService {
         return error.localizedDescription
     }
 
-    private static let additionalJSON = "[\"thumbnail\",\"resolution\",\"orientation\",\"exif\",\"tag\",\"description\",\"gps\",\"address\",\"person\",\"video_meta\"]"
+    private static let additionalJSON = "[\"thumbnail\",\"resolution\",\"orientation\",\"exif\",\"tag\",\"description\",\"gps\",\"address\",\"person\",\"favorite\",\"video_meta\"]"
     private static let minimalAdditionalJSON = "[\"thumbnail\",\"resolution\",\"orientation\"]"
 }
 

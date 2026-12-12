@@ -178,8 +178,8 @@ swift scripts/make_icon.swift
   上的 `SYNO.Foto.Browse.Item`，选择可用入口。
 - 浏览：全部使用 `SYNO.FotoTeam.Browse.Item` / `Folder` / `Person` /
   `RecentlyAdded`，时间线、文件夹、人物、媒体筛选均限定在共享空间。
-- 搜索：`SYNO.FotoTeam.Search.Search`；收藏：`SYNO.FotoTeam.Favorite`
-  （若 NAS 版本不支持该接口，收藏入口会自动隐藏）。
+- 搜索：`SYNO.FotoTeam.Search.Search`；共享空间收藏：`SYNO.FotoTeam.Browse.Item` v7
+  的 `set_favorite` 与 `favorite_only`（1.9.1 没有 `SYNO.FotoTeam.Favorite` 列表接口）。
 - 图片：`SYNO.FotoTeam.Thumbnail`（`sm`/`m`/`xl`）；原图：
   `SYNO.FotoTeam.Download`，若返回 ZIP 会自动解包。
 - 视频：`SYNO.FotoTeam.Streaming`；失败时回退 `SYNO.FotoTeam.Download`。
@@ -192,7 +192,7 @@ swift scripts/make_icon.swift
 
 ## 测试
 
-`Tests/MyPhotosCoreTests` 包含 41 个 XCTest，覆盖：
+`Tests/MyPhotosCoreTests` 包含 42 个 XCTest，覆盖：
 
 - `PhotoItem` / 文件夹 / 人物 / EXIF / GPS 的容错 JSON 解码；
 - 按年、月、日分组及中文标题；
@@ -212,8 +212,8 @@ swift scripts/make_icon.swift
 - 目前是**只读 + 导出**客户端：不支持上传、删除、创建/编辑相簿、分享链接、
   共享相簿口令等写操作。
 - 照片页有意只展示共享空间；相册使用账号可访问的相册。需要口令的共享相簿不在此版本中。
-- 共享空间收藏依赖 NAS 侧的 `SYNO.FotoTeam.Favorite` 接口；部分 DSM 版本
-  没有该接口，此时收藏栏会隐藏，其他浏览功能不受影响。
+- 共享空间收藏使用 `SYNO.FotoTeam.Browse.Item` v7 的 `set_favorite` /
+  `favorite_only` 接口；旧版 Photos 不支持时会自动隐藏收藏栏。
 - 不支持 DSM 6 的 Photo Station；仅面向 DSM 7 + Synology Photos。
 - 不支持多账号同时登录；一个窗口对应一个已保存账号。
 - 人物识别结果完全依赖 NAS 端「人物」功能；未启用时人物页为空。
@@ -245,7 +245,7 @@ Sources/
     Components/                   # 主题、缩略图、元数据、搜索框
 Resources/
   Info.plist, AppIcon.icns
-Tests/MyPhotosCoreTests/        # 41 个单元/HTTP 测试
+Tests/MyPhotosCoreTests/        # 42 个单元/HTTP 测试
 scripts/
   build_app.sh                    # 构建并组装 .app
   make_icon.swift                 # 生成 AppIcon.icns

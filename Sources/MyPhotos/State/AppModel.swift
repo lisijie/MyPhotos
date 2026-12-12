@@ -303,13 +303,7 @@ final class AppModel {
         self.sessionState = .ready
         prepareInitialSelection()
         await loadCatalogs()
-        do {
-            self.favorites = try await service.favoriteIDs(space: .team)
-            self.favoritesAvailable = true
-        } catch {
-            self.favorites = []
-            self.favoritesAvailable = false
-        }
+        await loadFavorites(using: service)
         await loadPage(reset: true)
         refreshCacheUsage()
     }
@@ -328,13 +322,7 @@ final class AppModel {
         prepareInitialSelection()
         Task {
             await loadCatalogs()
-            do {
-                favorites = try await service.favoriteIDs(space: .team)
-                favoritesAvailable = true
-            } catch {
-                favorites = []
-                favoritesAvailable = false
-            }
+            await loadFavorites(using: service)
             await loadPage(reset: true)
             refreshCacheUsage()
         }
@@ -467,6 +455,22 @@ final class AppModel {
             append(root, depth: 0)
         }
         folderRows = rows
+    }
+
+    private func loadFavorites(using service: any PhotoLibraryService) async {
+        do {
+            favorites = try await service.favoriteIDs(space: .team)
+            favoritesAvailable = true
+        } catch PhotoLibraryError.unsupported {
+            // Only hide the section when the NAS explicitly lacks the API.
+            favorites = []
+            favoritesAvailable = false
+        } catch {
+            // A slow/transient NAS failure must not remove the entry; the
+            // favorites page can retry and recover on selection or refresh.
+            favorites = []
+            favoritesAvailable = true
+        }
     }
 
     func replacePeople(_ people: [PhotoPerson]) {
@@ -722,13 +726,7 @@ final class AppModel {
         Task {
             await loadCatalogs()
             if let service {
-                do {
-                    favorites = try await service.favoriteIDs(space: .team)
-                    favoritesAvailable = true
-                } catch {
-                    favorites = []
-                    favoritesAvailable = false
-                }
+                await loadFavorites(using: service)
             }
             await reloadCurrentFolderOrPage()
             refreshCacheUsage()
