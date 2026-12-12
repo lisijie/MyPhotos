@@ -1,0 +1,352 @@
+# AGENTS.md
+
+This file is the working guide for coding agents modifying MyPhotos. Read it before
+touching the UI or Synology API layer. `README.md` is the user-facing document; this
+file records engineering invariants, commands, and traps.
+
+## What this project is
+
+MyPhotos is a native macOS SwiftUI client for Synology Photos. It browses the
+**Shared Space** (`SYNO.FotoTeam.*`) and presents an interface close to Apple Photos.
+The app is assembled into `build/MyPhotos.app` by a shell script rather than run
+directly as a SwiftPM executable.
+
+- Minimum deployment target: macOS 14.
+- Toolchain: Swift 6.x, but targets compile in Swift 5 language mode.
+- Two targets:
+  - `MyPhotosCore` (`Sources/MyPhotosCore`) — models, Synology API client, demo
+    service, thumbnail cache, grouping. Fully testable.
+  - `MyPhotos` (`Sources/MyPhotos`) — SwiftUI/AppKit application.
+- Tests: `Tests/MyPhotosCoreTests` (46 XCTest cases at the time of writing).
+- No third-party dependencies.
+
+## First rules
+
+1. **Browse Shared Space only.** Photo browsing must use `SYNO.FotoTeam.*`. Do not
+   reintroduce a personal/shared-space switch. Albums are the one personal-space
+   exception: Photos 1.9.1 exposes no shared-space album API, so the album list and
+   album write APIs use `SYNO.Foto.Browse.*`.
+2. **The viewer is inline.** It is embedded in the main `NavigationSplitView` detail
+   area. Never create a separate viewer `Window`, never add a `查看器` command menu.
+3. **Do not re-add removed controls.**
+   - No fullscreen button in the viewer toolbar; use `⌃⌘F`.
+   - No close-viewer button; use `Esc`.
+   - No bottom “已选择 X 项” bar.
+   - No selection checkmark/badge in the top-left of thumbnails; a blue border is
+     the selection indicator.
+4. **Never mutate the user's real photos or albums during testing.** Use demo mode
+   (`--args --demo`) or the `URLProtocol` HTTP mocks. Do not delete, rename, or add
+   to a real NAS album without explicit permission.
+5. **Keep the app bundle workflow.** `swift run` does not reproduce the app bundle
+   resources/Info.plist. Build with `scripts/build_app.sh` and install with
+   `scripts/install.sh` when verifying the installed app.
+6. **Do not leave half-applied UI fixes.** macOS titlebar/toolbar and inspector
+   behavior is intentionally peculiar here; see the UI invariants below before
+   changing backgrounds or layout.
+
+## Quick start
+
+```bash
+cd /Volumes/Data/playground/SynoPhotos
+
+# SwiftPM in this environment needs a workspace TMPDIR and sandbox disabled.
+export TMPDIR="$PWD/.tmp"
+export SWIFTPM_MODULECACHE_OVERRIDE="$PWD/.tmp/modulecache"
+export CLANG_MODULE_CACHE_PATH="$PWD/.tmp/clangcache"
+
+swift build --disable-sandbox
+swift test --disable-sandbox
+
+# Assemble the .app (debug by default, release explicitly).
+./scripts/build_app.sh release
+./scripts/package.sh          # dist/MyPhotos-1.0.0.zip
+./scripts/install.sh          # builds, replaces /Applications/MyPhotos.app, opens it
+```
+
+Useful variants:
+
+```bash
+swift test --disable-sandbox --filter SynologyServiceHTTPTests
+open -n build/MyPhotos.app --args --demo
+open build/MyPhotos.app       # real account
+```
+
+The build scripts already set `TMPDIR`/module caches. The exports above are for
+direct `swift` invocations.
+
+## Architecture map
+
+| Path | Responsibility |
+| --- | --- |
+| `Sources/MyPhotos/App/MyPhotosApp.swift` | `@main`, single main `Window`, commands (shortcuts/menu). |
+| `Sources/MyPhotos/App/RootView.swift` | `MainLibraryView`: split view, toolbar, inline viewer, embedded inspector, toolbar divider, sidebar visibility. |
+| `Sources/MyPhotos/State/AppModel.swift` | Session, navigation/scopes, selection, favorites, paging, prefetch, viewer, delete, album mutations, cache usage. |
+| `Sources/MyPhotos/Views/SidebarView.swift` | Shared-space sections, albums, recursive folder tree, icon styling, sidebar translucency. |
+| `Sources/MyPhotos/Views/LibraryGridView.swift` | Timeline/grid, sections, click handling, context menus, selection. |
+| `Sources/MyPhotos/Views/ViewerWindowView.swift` | Inline viewer, zoom/pan, filmstrip, metadata side panel, AppKit video player. |
+| `Sources/MyPhotos/Views/InspectorView.swift` | Right-side metadata panel, embedded in the detail `HStack`. |
+| `Sources/MyPhotos/Views/AddToAlbumSheet.swift` | Existing-album picker + create-album flow. |
+| `Sources/MyPhotos/Components/AppTheme.swift` | Theme colors, `RemoteThumbnail`, placeholders, shared chrome tint. |
+| `Sources/MyPhotos/Components/ScrollChromeConfigurator.swift` | Forces overlay scrollers on AppKit-backed SwiftUI scroll views. |
+| `Sources/MyPhotosCore/API/SynologyService.swift` | Login, entry probing, shared-space APIs, album mutations, downloads. |
+| `Sources/MyPhotosCore/Services/ThumbnailStore.swift` | Two-level image cache, request coalescing, network gate, failure backoff. |
+| `Sources/MyPhotosCore/Demo/DemoService.swift` | Offline demo implementation of the service protocol. |
+| `Tests/MyPhotosCoreTests/SynologyServiceHTTPTests.swift` | Mocked NAS HTTP contracts; update when request shapes/versions change. |
+
+`PhotoLibraryService` is the seam between the app and either `SynologyService` or
+`DemoService`. If you add a service operation, implement it in both conformers and
+add an HTTP test (and demo behavior where meaningful).
+
+## Data flow
+
+1. `AppModel.bootstrap()` restores credentials/settings and creates the service,
+   thumbnail store, and demo/real session.
+2. Selecting a sidebar item changes `currentScope` and calls `loadPage(reset: true)`.
+3. Pages come from the service; `prefetchThumbnails()` warms `.medium` thumbnails
+   for the first 60 items (40 items / 4 concurrent).
+4. The grid asks `ThumbnailStore` for images. The viewer first uses a `.large`
+   thumbnail, then progressively loads an original image.
+5. Viewer navigation keeps a `ViewerSession` (items + index). Selection is synchronized
+   when the viewer opens or moves.
+
+Key state:
+
+- `model.items`, `model.totalCount`, `model.hasMore`, `model.currentScope`.
+- `model.selection` is a set of `PhotoItem.stableKey`; `lastSelectedKey` supports
+  shift-range selection.
+- `model.viewer`, `viewerItem`, `viewerInfoVisible`, `viewerFilmstripVisible`.
+- `model.inspectorVisible` is now rendered inside the detail pane, not as a system
+  `.inspector`.
+- `model.pendingDeleteItems`, `model.albumItemsToAdd`, `model.imageRetryToken`.
+
+## Synology API contract
+
+Authentication:
+
+- `SYNO.API.Auth` with `session=webui`, `format=cookie`,
+  `enable_syno_token=yes`.
+- Requests use `Cookie: id=<sid>` (plus `_sid` where applicable) and
+  `X-Syno-Token`.
+- Session errors 106/107/119 trigger one fresh login/retry.
+- Entry points are probed at `/webapi/entry.cgi` and `/photo/webapi/entry.cgi`.
+
+Browsing:
+
+- Items: `SYNO.FotoTeam.Browse.Item` v7.
+- Folders: `SYNO.FotoTeam.Browse.Folder` v2.
+- People: `SYNO.FotoTeam.Browse.Person` v3 (covers load after NAS delays).
+- Recently added: `SYNO.FotoTeam.Browse.RecentlyAdded`.
+- Search: `SYNO.FotoTeam.Search.Search`.
+- Favorites: `SYNO.FotoTeam.Browse.Item` v7 `set_favorite` / `favorite_only`
+  and `additional:["favorite"]`; Photos 1.9.1 has no `SYNO.FotoTeam.Favorite` listing.
+- Media filters use item list parameters; do not add unsupported `sort_by`.
+
+Images and video:
+
+- Thumbnails/download/streaming use `additional.thumbnail.unit_id`, **not** the list
+  item `id`, and API v2.
+- Sizes: `sm`, `m`, `xl`; prefetch and grid use `.medium`.
+- Downloaded originals can be ZIP; `ZipExtractor` unwraps them.
+- Video duration from the API is milliseconds; convert to seconds.
+- Video playback prefers `SYNO.FotoTeam.Streaming`; fallback downloads the original
+  to a temporary file and plays with AppKit `AVPlayerView`. Do not reintroduce
+  SwiftUI `VideoPlayer`; it crashed with `_AVKit_SwiftUI` metadata failures.
+
+Albums (personal/account-visible only):
+
+- List: `SYNO.Foto.Browse.Album` v5.
+- Create/add/remove items: `SYNO.Foto.Browse.NormalAlbum` v1 `create`,
+  `add_item`, `delete_item`.
+- Rename: `SYNO.Foto.Browse.Album` v1 `set_name` (try unquoted, then JSON-quoted).
+- Delete: `SYNO.Foto.Browse.Album` v5 `delete` with an ID array.
+- Add/remove item payloads have multiple accepted shapes across NAS versions. The
+  service intentionally tries object entries (`{id,type}` with raw/photo/video type),
+  then plain ID arrays, then an `ids` array. Preserve these fallbacks unless a real
+  NAS proves a shape wrong.
+- Album item add can fail when shared-space item IDs are not accepted by the
+  personal album API. Surface the server error instead of hiding it.
+- Deleting an album deletes only the album, never the photos.
+- Removing an item from an album only breaks the album association.
+
+Deletion:
+
+- Item delete: `SYNO.FotoTeam.Browse.Item` v7 `delete`, chunks of 500 IDs.
+- There is no app-level “Recently Deleted.” DSM recycle bin behavior is determined
+  by the share configuration; otherwise deletion is permanent. The confirmation
+  dialog must say this.
+- Never delete during automated tests; mock the API.
+
+Error handling:
+
+- `DSMServerError` includes `api` and `code`. 103 = unsupported/unavailable;
+  120 = invalid parameter; 106/107/119 = auth.
+- `Host is down` / `NSURLErrorDomain -1004` in logs means the Mac cannot reach the
+  NAS (sleep/Wi‑Fi/DSM down), not a stuck image loader.
+- Page load failures show `errorMessage`; viewer image failures show a retry state.
+  Do not silently leave an infinite `ProgressView`.
+
+## Image cache and network behavior
+
+`ThumbnailStore`:
+
+- Memory: thumbnails 600 items / ~320 MB; originals 30 / ~384 MB.
+- Disk: thumbnails 1.5 GB / 30 days; originals 4 GB / 14 days.
+- LRU cleanup on init and every 50 writes.
+- Cache key includes server namespace, space, item ID, Synology `cache_key`, and size.
+- Global network gate: 6 concurrent image requests.
+- Prefetch: up to 40 visible items, 4 concurrent, `.medium`.
+- Failure backoff: 5s initial, exponential, capped at 60s. **A success clears all
+  failures**, so the app recovers promptly after an outage.
+- `clearFailures()` also runs on manual refresh.
+- `AppModel.retryImages()` increments `imageRetryToken` and is used by the viewer's
+  retry button and app-activation recovery. `RemoteThumbnail` keys its task on this
+  token, so cells refetch after an outage.
+- When adding a new image surface, make it participate in the retry token instead
+  of caching a permanently blank state.
+
+## UI invariants (important)
+
+### Window chrome
+
+- `MainLibraryView` is a `NavigationSplitView` with the app's sidebar.
+- The window toolbar is a **single continuous surface** in full-screen and windowed
+  mode. It uses `AppTheme.chromeTint(for:)`; dark mode is `#3D3D3D`.
+- The inspector is **inside the detail `HStack`** (fixed 322 pt), not SwiftUI
+  `.inspector`. The system inspector column caused a vertical divider through the
+  toolbar and a mismatched material. Do not reintroduce `.inspector`.
+- A 1 px black divider (`Color.black.opacity(0.78)` dark / `0.12` light) spans the
+  window below the toolbar. It is an overlay on `MainLibraryView`.
+- Sidebar is opaque-ish: `chromeTint` at 94% over the window background, and it
+  extends into the full-screen titlebar area. This is what keeps the three toolbar
+  segments the same color in full-screen + inspector.
+- Sidebar and footer use the same background. Do not go back to plain
+  `.thinMaterial` without checking full-screen inspector colors.
+- Scrollbars are forced to overlay style by `ScrollChromeConfigurator`; preserve
+  the Photos-like floating rounded thumb.
+
+### Toolbar
+
+- Back/forward are `.navigation` toolbar items.
+- The title + zoom + search + info/export/filmstrip/more controls are one
+  `.principal` `HStack`, centered in the **window**, not the detail pane.
+- `SidebarWidthPreferenceKey` reports the actual sidebar width; the cluster is
+  offset by `-sidebarWidth/2` when the sidebar is visible. If you change the toolbar
+  layout, keep this compensation or the row drifts right again.
+- Info/export/favorite/filmstrip/more actions live here; do not add a separate
+  `查看器` menu or a viewer-local top bar.
+- Fullscreen is `⌃⌘F`; close viewer is `Esc`.
+
+### Viewer
+
+- Inline in the detail area; no separate window.
+- Full-screen automatically hides the sidebar and restores it on exit.
+- Viewer background is `AppTheme.windowBackground`; the viewer forces dark color
+  scheme locally so the rest of the window/sidebar does not change.
+- Photo name/date/location live only in the info panel, not the viewer toolbar.
+- Filmstrip is optional; viewer arrows and keyboard navigation use `ViewerSession`.
+- Viewer image loading:
+  - Show a large `.large` thumbnail first.
+  - Then load original.
+  - On total failure show “照片加载失败” + “重试”; never an infinite spinner.
+  - Retry calls `model.retryImages()`.
+  - App activation retries a failed viewer image.
+
+### Grid/sidebar
+
+- Single click selects immediately. Do not use SwiftUI single/double tap
+  disambiguation; `PhotoClickCatcher` is deliberate.
+- Selected cells use only a blue border. No top-left checkmark.
+- No bottom selection bar; export/delete/album actions are in the toolbar or context
+  menu.
+- Sidebar icons are all `.secondary` gray through `SidebarIconLabelStyle`.
+- Folder chevrons use `.buttonStyle(.plain)` + `.secondary`; `.borderless` inherits
+  accent blue. Do not reintroduce the blue/gray mismatch.
+- Folders are first-level by default with expandable nested children; selecting a
+  folder must aggregate descendants recursively.
+- Albums appear above folders; people use covers from the person API.
+- The sidebar scroll bar overlay and translucency are intentional.
+
+## Tests and verification
+
+Run at minimum:
+
+```bash
+export TMPDIR="$PWD/.tmp"
+export SWIFTPM_MODULECACHE_OVERRIDE="$PWD/.tmp/modulecache"
+export CLANG_MODULE_CACHE_PATH="$PWD/.tmp/clangcache"
+swift test --disable-sandbox
+```
+
+For UI-visible changes:
+
+1. `./scripts/build_app.sh release`
+2. Open `build/MyPhotos.app --args --demo` for layout checks.
+3. Check both windowed and full-screen; open/close the inspector; resize the sidebar.
+4. For network/loading changes, test a failing request and the retry path.
+5. If the user will run it, `./scripts/install.sh` and verify `/Applications`.
+6. Update `README.md` and, if applicable, this file.
+
+HTTP tests use `MockURLProtocol` and assert request API/version/params. When touching
+the Synology layer:
+
+- Add/adjust a test in `SynologyServiceHTTPTests`.
+- Verify shared-space APIs use `SYNO.FotoTeam.*`.
+- Verify thumbnail/download/streaming use `unit_id` + v2.
+- Verify album add/remove/rename/delete request shapes.
+- Do not make tests depend on a live NAS or mutate real data.
+
+Current test count is 46. If you add tests, update the count in `README.md` and the
+test section here.
+
+## Packaging and release
+
+- `scripts/build_app.sh` builds the SwiftPM product and assembles
+  `build/MyPhotos.app` with `Resources/Info.plist`, icon, and SwiftPM resource
+  bundles.
+- `scripts/package.sh` writes `dist/MyPhotos-1.0.0.zip`.
+- `scripts/install.sh` replaces `/Applications/MyPhotos.app`; this is required for
+  Dock/Launchpad verification because old copies could otherwise run.
+- Ad-hoc signing only; no notarization. First launch may need Gatekeeper approval.
+- `build/`, `.build/`, `dist/`, and `.tmp/` are ignored.
+- Keep version references (currently 1.0.0) consistent in scripts/README if bumped.
+
+## Code style and constraints
+
+- SwiftUI + Observation (`@Observable`); keep state mutations on the main actor.
+- Use async/await; avoid detached work unless it is genuinely background.
+- Avoid force unwraps and fatal errors in user paths.
+- UI strings are Simplified Chinese; preserve user-visible wording unless asked.
+- Dynamic colors should work in light/dark; viewer is intentionally dark.
+- AppKit is acceptable and required for `NSSavePanel`, `NSAlert`, `AVPlayerView`, and
+  scroll/titlebar introspection. Avoid replacing working AppKit solutions with
+  SwiftUI equivalents that have known macOS bugs.
+- Keep the dependency surface at zero unless there is a strong reason.
+- When adding service operations, implement both `SynologyService` and `DemoService`
+  (or throw an explicit `.unsupported` for demo) and update callers/tests.
+- Do not commit generated build artifacts, secrets, or logged credentials.
+
+## Known limitations / current scope
+
+- No personal-space browsing; Shared Space only.
+- Albums are personal/account-visible APIs; no shared-space album API in Photos 1.9.1.
+- No upload, album cover editing, smart albums, share links, or shared-album
+  passphrases.
+- No multi-account simultaneous sessions.
+- Album add of shared-space items can be rejected by DSM permissions; show the
+  error rather than silently retrying forever.
+- Deletion has no in-app trash; recovery depends on DSM recycle bin.
+- API is unofficial; DSM/Photos updates may change methods, versions, or payloads.
+- NAS sleep/network loss produces `Host is down`; the app now exposes retry/error
+  states, but it cannot load while the host is unreachable.
+- Release zip is arm64 by default; Intel builds must be produced from source.
+
+## Definition of done
+
+- [ ] `swift test --disable-sandbox` passes.
+- [ ] `./scripts/build_app.sh release` succeeds.
+- [ ] UI change verified in demo mode, including relevant full-screen/sidebar/inspector
+      state.
+- [ ] No real NAS data was mutated during testing.
+- [ ] README/AGENTS updated for behavior, API, commands, or counts.
+- [ ] If installed, `/Applications/MyPhotos.app` was replaced via `install.sh`.
+- [ ] Final diff reviewed; no accidental `.build`, `dist`, `.tmp`, or secrets.
