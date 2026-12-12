@@ -252,6 +252,12 @@ struct MainLibraryView: View {
             AddToAlbumSheet()
                 .environment(model)
         }
+        .overlay(alignment: .top) {
+            Rectangle()
+                .fill(Color(nsColor: .separatorColor))
+                .frame(height: 1)
+                .allowsHitTesting(false)
+        }
         .background(ScrollChromeConfigurator())
         .onChange(of: model.isViewerOpen) { _, isOpen in
             updateSidebarVisibilityForViewer(isOpen: isOpen, enteringFullScreen: false)
