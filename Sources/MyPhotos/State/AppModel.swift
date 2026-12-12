@@ -718,6 +718,7 @@ final class AppModel {
     }
 
     func refresh() {
+        store?.clearFailures()
         Task {
             await loadCatalogs()
             if let service {
@@ -736,7 +737,9 @@ final class AppModel {
     }
 
     private func prefetchThumbnails() {
-        store?.prefetch(Array(items.prefix(60)), size: .medium)
+        // The grid requests `.small`; prefetching another size never warms
+        // the exact cache keys the cells need.
+        store?.prefetch(Array(items.prefix(60)), size: .small, limit: 40, concurrency: 4)
     }
 
     // MARK: - Search
@@ -938,7 +941,7 @@ final class AppModel {
 
     // MARK: - Album/person covers
 
-    func coverImage(for person: PhotoPerson) async -> NSImage? {
+    func coverImage(for person: PhotoPerson, forceRetry: Bool = false) async -> NSImage? {
         if let image = personCovers[person.id] { return image }
         guard let service, let store else { return nil }
         let item: PhotoItem?
@@ -950,7 +953,9 @@ final class AppModel {
                 offset: 0, limit: 1
             ).items.first
         }
-        guard let item, let image = await store.image(for: item, size: .small) else { return nil }
+        guard let item,
+              let image = await store.image(for: item, size: .small,
+                                            forceRetry: forceRetry) else { return nil }
         personCovers[person.id] = image
         return image
     }

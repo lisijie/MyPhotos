@@ -46,7 +46,7 @@ struct SettingsView: View {
                 ))
             }
             Section("缓存") {
-                LabeledContent("缩略图缓存") {
+                LabeledContent("图片缓存（缩略图 + 原图）") {
                     Text(DisplayFormat.fileSize(model.cacheUsage))
                         .foregroundStyle(.secondary)
                 }
@@ -54,6 +54,9 @@ struct SettingsView: View {
                     Button("刷新缓存大小") { model.refreshCacheUsage() }
                     Button("清除缓存", role: .destructive) { model.clearCache() }
                 }
+                Text("自动清理：缩略图最多 \(DisplayFormat.fileSize(ThumbnailStore.thumbnailDiskLimit))（30 天），原图最多 \(DisplayFormat.fileSize(ThumbnailStore.originalDiskLimit))（14 天）；超额时优先删除最久未访问的文件。加载失败的图片会自动退避重试。")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
             }
             Section {
                 Text("MyPhotos 使用 macOS 原生 SwiftUI 构建，缩略图与元数据均来自你的群晖 NAS。")

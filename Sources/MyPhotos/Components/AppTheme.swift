@@ -120,6 +120,13 @@ struct RemoteThumbnail: View {
             guard !attempted, image == nil else { return }
             attempted = true
             image = await model.store?.image(for: item, size: size)
+            if image == nil, !Task.isCancelled {
+                // A transient NAS timeout should not leave a permanently blank
+                // cell. Retry once after the store's initial backoff window.
+                try? await Task.sleep(nanoseconds: 10_000_000_000)
+                guard !Task.isCancelled else { return }
+                image = await model.store?.image(for: item, size: size, forceRetry: true)
+            }
         }
     }
 

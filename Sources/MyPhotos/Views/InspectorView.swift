@@ -112,6 +112,11 @@ struct PersonCard: View {
         .task(id: person.id) {
             guard !model.isDemo else { return }
             image = await model.coverImage(for: person)
+            if image == nil, !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 12_000_000_000)
+                guard !Task.isCancelled else { return }
+                image = await model.coverImage(for: person, forceRetry: true)
+            }
         }
     }
 
