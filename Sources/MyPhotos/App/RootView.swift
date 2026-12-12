@@ -192,7 +192,6 @@ struct MainLibraryView: View {
                 .help("更多")
             }
         }
-        .toolbar(model.isViewerOpen ? .hidden : .visible, for: .windowToolbar)
         .onChange(of: model.isViewerOpen) { _, isOpen in
             updateSidebarVisibilityForViewer(isOpen: isOpen, enteringFullScreen: false)
         }

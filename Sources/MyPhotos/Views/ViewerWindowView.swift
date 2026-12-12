@@ -76,7 +76,7 @@ struct ViewerWindowView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.black)
-        .preferredColorScheme(.dark)
+        .environment(\.colorScheme, .dark)
         .background(
             KeyDownMonitor { event in
                 if event.modifierFlags.contains(.command) { return false }
