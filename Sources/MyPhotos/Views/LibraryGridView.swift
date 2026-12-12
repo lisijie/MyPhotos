@@ -272,10 +272,11 @@ struct PhotoCell: View {
                 .strokeBorder(selected ? Color.accentColor : Color.white.opacity(hovered ? 0.20 : 0.06),
                               lineWidth: selected ? 3 : 1)
         )
-        .overlay(alignment: .topLeading) {
-            if selected || hovered {
-                selectionCircle.padding(7)
-            }
+        .overlay {
+            PhotoClickCatcher(
+                onSingle: { flags in model.handleTap(item, modifiers: flags) },
+                onDouble: { model.openViewer(item) }
+            )
         }
         .overlay(alignment: .topTrailing) {
             if model.favoritesAvailable && (favorite || hovered) {
@@ -299,38 +300,8 @@ struct PhotoCell: View {
         .animation(.easeOut(duration: 0.12), value: hovered)
         .onHover { hovered = $0 }
         .contentShape(Rectangle())
-        .onTapGesture(count: 2) {
-            model.openViewer(item)
-        }
-        .onTapGesture {
-            model.handleTap(item, modifiers: NSEvent.modifierFlags)
-        }
         .contextMenu { contextMenu }
         .help("\(item.filename)\n\(DisplayFormat.dateTime(item.time))")
-    }
-
-    private var selectionCircle: some View {
-        Button {
-            model.toggleSelection(item)
-        } label: {
-            ZStack {
-                Circle()
-                    .fill(selected ? Color.accentColor : Color.black.opacity(0.28))
-                    .frame(width: 19, height: 19)
-                Circle()
-                    .strokeBorder(.white.opacity(0.9), lineWidth: 1.4)
-                    .frame(width: 19, height: 19)
-                if selected {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 9, weight: .bold))
-                        .foregroundStyle(.white)
-                }
-            }
-        }
-        .buttonStyle(.plain)
-        .opacity(selected || hovered ? 1 : 0)
-        .allowsHitTesting(selected || hovered)
-        .help("选择")
     }
 
     private var favoriteButton: some View {
@@ -360,6 +331,7 @@ struct PhotoCell: View {
         .padding(.horizontal, 5)
         .padding(.vertical, 2.5)
         .background(.black.opacity(0.52), in: Capsule())
+        .allowsHitTesting(false)
     }
 
     @ViewBuilder
@@ -382,6 +354,55 @@ struct PhotoCell: View {
         Button("全选") { model.selectAll() }
         if !model.selection.isEmpty {
             Button("取消选择") { model.clearSelection() }
+        }
+    }
+}
+
+
+/// SwiftUI's single+double tap combination delays the single tap until the
+/// double-click timeout. This transparent AppKit layer selects on the first
+/// mouse-up and opens the viewer on the second click, with no added latency.
+private struct PhotoClickCatcher: NSViewRepresentable {
+    let onSingle: (NSEvent.ModifierFlags) -> Void
+    let onDouble: () -> Void
+
+    func makeNSView(context: Context) -> ClickView {
+        let view = ClickView()
+        view.onSingle = onSingle
+        view.onDouble = onDouble
+        return view
+    }
+
+    func updateNSView(_ nsView: ClickView, context: Context) {
+        nsView.onSingle = onSingle
+        nsView.onDouble = onDouble
+    }
+
+    final class ClickView: NSView {
+        var onSingle: ((NSEvent.ModifierFlags) -> Void)?
+        var onDouble: (() -> Void)?
+
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            guard let type = NSApp.currentEvent?.type else {
+                return super.hitTest(point)
+            }
+            switch type {
+            case .leftMouseDown, .leftMouseUp, .leftMouseDragged:
+                return self
+            default:
+                // Let right-clicks, scrolling and hover tracking reach SwiftUI.
+                return nil
+            }
+        }
+
+        override func mouseUp(with event: NSEvent) {
+            if event.clickCount >= 2 {
+                onDouble?()
+            } else {
+                onSingle?(event.modifierFlags)
+            }
         }
     }
 }

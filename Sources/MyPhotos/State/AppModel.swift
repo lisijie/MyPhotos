@@ -737,9 +737,8 @@ final class AppModel {
     }
 
     private func prefetchThumbnails() {
-        // The grid requests `.small`; prefetching another size never warms
-        // the exact cache keys the cells need.
-        store?.prefetch(Array(items.prefix(60)), size: .small, limit: 40, concurrency: 4)
+        // PhotoCell requests `.medium`; warm the exact cache keys it uses.
+        store?.prefetch(Array(items.prefix(60)), size: .medium, limit: 40, concurrency: 4)
     }
 
     // MARK: - Search
