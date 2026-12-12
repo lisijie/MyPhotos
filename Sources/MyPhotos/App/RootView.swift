@@ -75,28 +75,33 @@ struct MainLibraryView: View {
         NavigationSplitView(columnVisibility: $columnVisibility) {
             SidebarView()
         } detail: {
-            ZStack {
-                if model.isViewerOpen {
-                    ViewerWindowView()
-                        .transition(.opacity)
-                } else if model.showPeopleGallery {
-                    PeopleGalleryView()
-                } else {
-                    LibraryGridView()
+            HStack(spacing: 0) {
+                ZStack {
+                    if model.isViewerOpen {
+                        ViewerWindowView()
+                            .transition(.opacity)
+                    } else if model.showPeopleGallery {
+                        PeopleGalleryView()
+                    } else {
+                        LibraryGridView()
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                if model.inspectorVisible && !model.isViewerOpen {
+                    Divider()
+                    InspectorView()
+                        .frame(width: 322)
+                        .transition(.move(edge: .trailing))
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(AppTheme.windowBackground)
+            .animation(.easeInOut(duration: 0.18),
+                       value: model.inspectorVisible && !model.isViewerOpen)
         }
         .navigationSplitViewStyle(.balanced)
-        .toolbarBackground(.hidden, for: .windowToolbar)
-        .inspector(isPresented: Binding(
-            get: { model.inspectorVisible && !model.isViewerOpen },
-            set: { model.setInspectorVisible($0) }
-        )) {
-            InspectorView()
-                .inspectorColumnWidth(min: 286, ideal: 322, max: 420)
-        }
+        .toolbarBackground(AppTheme.chromeTint(for: colorScheme), for: .windowToolbar)
+        .toolbarBackground(.visible, for: .windowToolbar)
         .toolbar {
             ToolbarItem(placement: .navigation) {
                 HStack(spacing: 2) {
