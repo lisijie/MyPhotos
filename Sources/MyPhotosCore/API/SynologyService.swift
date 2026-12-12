@@ -556,34 +556,37 @@ public actor SynologyService: PhotoLibraryService {
     public func thumbnailData(for item: PhotoItem, size: ThumbnailSize) async throws -> Data {
         try await ensureLoggedIn()
         guard let sid else { throw SynologyAuthError.notConnected }
-        let api = "\(item.space.apiPrefix).Thumbnail"
-        // In Synology's list payload `id` is the item/instance ID; the media
-        // endpoints use `additional.thumbnail.unit_id`. They are often equal,
-        // but frequently not (bursts, live photos and shared-space items).
+        // Album items are sometimes returned by the personal album API even
+        // when their bytes live in the shared space; try the item's own space
+        // first, then the other space.
+        let spaces: [PhotoSpace] = item.space == .personal ? [.personal, .team] : [.team, .personal]
         let candidateIDs = item.unitID == item.id ? [item.unitID] : [item.unitID, item.id]
         var lastError: Error = PhotoLibraryError.invalidResponse
-        for id in candidateIDs {
-            var params: [String: String] = [
-                "api": api,
-                "version": "2",
-                "method": "get",
-                "id": String(id),
-                "type": "unit",
-                "size": size.apiValue,
-                "mode": "download",
-                "_sid": sid,
-            ]
-            if let cacheKey = item.cacheKey { params["cache_key"] = cacheKey }
-            if let synoToken { params["SynoToken"] = synoToken }
-            guard let url = makeGETURL(root: photoRoot ?? roots[0], params: params) else {
-                throw PhotoLibraryError.invalidResponse
-            }
-            do {
-                let data = try await getData(url: url, api: api)
-                if Self.looksLikeImage(data) { return data }
-                lastError = PhotoLibraryError.invalidResponse
-            } catch {
-                lastError = error
+        for space in spaces {
+            let api = "\(space.apiPrefix).Thumbnail"
+            for id in candidateIDs {
+                var params: [String: String] = [
+                    "api": api,
+                    "version": "2",
+                    "method": "get",
+                    "id": String(id),
+                    "type": "unit",
+                    "size": size.apiValue,
+                    "mode": "download",
+                    "_sid": sid,
+                ]
+                if let cacheKey = item.cacheKey { params["cache_key"] = cacheKey }
+                if let synoToken { params["SynoToken"] = synoToken }
+                guard let url = makeGETURL(root: photoRoot ?? roots[0], params: params) else {
+                    throw PhotoLibraryError.invalidResponse
+                }
+                do {
+                    let data = try await getData(url: url, api: api)
+                    if Self.looksLikeImage(data) { return data }
+                    lastError = PhotoLibraryError.invalidResponse
+                } catch {
+                    lastError = error
+                }
             }
         }
         throw lastError
