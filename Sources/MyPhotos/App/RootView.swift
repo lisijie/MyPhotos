@@ -68,6 +68,7 @@ struct MainLibraryView: View {
     @Environment(\.colorScheme) private var colorScheme
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
     @State private var visibilityBeforeViewer: NavigationSplitViewVisibility?
+    @State private var sidebarWidth: CGFloat = 224
 
     var body: some View {
         @Bindable var model = model
@@ -100,6 +101,9 @@ struct MainLibraryView: View {
                        value: model.inspectorVisible && !model.isViewerOpen)
         }
         .navigationSplitViewStyle(.balanced)
+        .onPreferenceChange(SidebarWidthPreferenceKey.self) { width in
+            if width > 0 { sidebarWidth = width }
+        }
         .toolbarBackground(AppTheme.chromeTint(for: colorScheme), for: .windowToolbar)
         .toolbarBackground(.visible, for: .windowToolbar)
         .toolbar {
@@ -124,7 +128,8 @@ struct MainLibraryView: View {
             }
 
             ToolbarItem(placement: .principal) {
-                VStack(spacing: 0) {
+                HStack(spacing: 14) {
+                    VStack(spacing: 0) {
                     Text(model.screenTitle)
                         .font(.system(size: 13, weight: .semibold))
                         .lineLimit(1)
@@ -134,10 +139,6 @@ struct MainLibraryView: View {
                         .lineLimit(1)
                 }
                 .frame(minWidth: 160)
-            }
-
-            ToolbarItemGroup(placement: .primaryAction) {
-                HStack(spacing: 14) {
                 if !model.showPeopleGallery && !model.isViewerOpen {
                     HStack(spacing: 5) {
                         Image(systemName: "photo")
@@ -248,6 +249,7 @@ struct MainLibraryView: View {
                 .help("更多")
                 }
                 }
+                .offset(x: columnVisibility == .all ? -sidebarWidth / 2 : 0)
             }
         }
         .sheet(isPresented: Binding(

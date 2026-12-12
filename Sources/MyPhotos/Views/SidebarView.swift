@@ -74,6 +74,12 @@ struct SidebarView: View {
             sidebarBackground
                 .ignoresSafeArea(.container, edges: .top)
         }
+        .background {
+            GeometryReader { proxy in
+                Color.clear.preference(key: SidebarWidthPreferenceKey.self,
+                                       value: proxy.size.width)
+            }
+        }
         .navigationSplitViewColumnWidth(min: 196, ideal: 224, max: 300)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             accountFooter
@@ -173,5 +179,13 @@ private struct SidebarIconLabelStyle: LabelStyle {
                 .frame(width: 16)
             configuration.title
         }
+    }
+}
+
+
+struct SidebarWidthPreferenceKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = nextValue()
     }
 }
