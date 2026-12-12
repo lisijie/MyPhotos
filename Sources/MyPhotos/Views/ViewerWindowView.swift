@@ -5,7 +5,6 @@ import MyPhotosCore
 
 struct ViewerWindowView: View {
     @Environment(AppModel.self) private var model
-    @State private var showFilmstrip = true
 
     var body: some View {
         ZStack {
@@ -13,17 +12,11 @@ struct ViewerWindowView: View {
 
             if let item = model.viewerItem {
                 ViewerStage(item: item)
-                    .padding(.top, 50)
-                    .padding(.bottom, showFilmstrip ? 78 : 14)
+                    .padding(.top, 12)
+                    .padding(.bottom, model.viewerFilmstripVisible ? 78 : 14)
                     .padding(.trailing, model.viewerInfoVisible ? 312 : 0)
 
-                VStack(spacing: 0) {
-                    viewerTopBar(item: item)
-                    Spacer()
-                }
-                .zIndex(3)
-
-                if showFilmstrip, let session = model.viewer, session.items.count > 1 {
+                if model.viewerFilmstripVisible, let session = model.viewer, session.items.count > 1 {
                     VStack {
                         Spacer()
                         ViewerFilmstrip(session: session)
@@ -36,7 +29,6 @@ struct ViewerWindowView: View {
                     HStack(spacing: 0) {
                         Spacer(minLength: 0)
                         VStack(spacing: 0) {
-                            Color.clear.frame(height: 50)
                             ViewerInfoPanel(item: item)
                         }
                         .frame(width: 312)
@@ -115,79 +107,6 @@ struct ViewerWindowView: View {
 
     private func close() {
         model.closeViewer()
-    }
-
-    private func viewerTopBar(item: PhotoItem) -> some View {
-        HStack(spacing: 12) {
-            Spacer().frame(width: 60)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(item.baseName)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-                HStack(spacing: 7) {
-                    Text(DisplayFormat.fullDate(item.time))
-                    if let location = item.locationText {
-                        Text("·")
-                        Text(location)
-                            .lineLimit(1)
-                    }
-                }
-                .font(.system(size: 10))
-                .foregroundStyle(.white.opacity(0.55))
-            }
-            Spacer()
-
-            viewerToolButton(
-                icon: model.isFavorite(item) ? "heart.fill" : "heart",
-                help: model.isFavorite(item) ? "取消收藏" : "收藏",
-                tint: model.isFavorite(item) ? Color(hex: 0xFF5A7A) : .white
-            ) {
-                model.toggleViewerFavorite()
-            }
-            viewerToolButton(icon: "info.circle", help: "信息 (I)", active: model.viewerInfoVisible) {
-                model.viewerInfoVisible.toggle()
-            }
-            viewerToolButton(icon: "arrow.down.to.line", help: "导出") {
-                model.exportSelected()
-            }
-            viewerToolButton(icon: showFilmstrip ? "rectangle.bottomthird.inset.filled" : "rectangle",
-                             help: "胶片带", active: showFilmstrip) {
-                showFilmstrip.toggle()
-            }
-            viewerToolButton(icon: "arrow.up.left.and.arrow.down.right", help: "全屏") {
-                NSApp.keyWindow?.toggleFullScreen(nil)
-            }
-            viewerToolButton(icon: "xmark", help: "关闭 (Esc)") {
-                close()
-            }
-        }
-        .padding(.horizontal, 18)
-        .padding(.top, 12)
-        .padding(.bottom, 26)
-        .background(
-            LinearGradient(
-                colors: [AppTheme.windowBackground.opacity(0.92),
-                         AppTheme.windowBackground.opacity(0.55), .clear],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-        )
-    }
-
-    private func viewerToolButton(icon: String, help: String, tint: Color = .white,
-                                  active: Bool = false, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: icon)
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(tint)
-                .frame(width: 30, height: 30)
-                .background(
-                    Circle().fill(active ? .white.opacity(0.18) : .white.opacity(0.08))
-                )
-        }
-        .buttonStyle(.plain)
-        .help(help)
     }
 
     private func viewerArrow(systemImage: String, disabled: Bool, action: @escaping () -> Void) -> some View {

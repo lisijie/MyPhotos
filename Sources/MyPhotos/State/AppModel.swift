@@ -94,6 +94,7 @@ final class AppModel {
     private(set) var searchFocusToken = 0
     var viewer: ViewerSession?
     var viewerInfoVisible = false
+    var viewerFilmstripVisible = true
     private(set) var viewerRequestToken = 0
     var toast: String?
 
@@ -965,6 +966,7 @@ final class AppModel {
         lastSelectedKey = item.stableKey
         viewer = ViewerSession(items: items, index: index)
         viewerInfoVisible = false
+        viewerFilmstripVisible = true
         viewerRequestToken += 1
     }
 
@@ -1024,6 +1026,10 @@ final class AppModel {
     func toggleViewerFavorite() {
         guard let item = viewerItem else { return }
         toggleFavorite(item)
+    }
+
+    func toggleViewerFilmstrip() {
+        viewerFilmstripVisible.toggle()
     }
 
     // MARK: - Export

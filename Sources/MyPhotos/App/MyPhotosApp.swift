@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import MyPhotosCore
 
@@ -82,6 +83,43 @@ struct AppCommands: Commands {
             }
             .keyboardShortcut("r", modifiers: .command)
             .disabled(model.sessionState != .ready)
+        }
+
+        CommandMenu("查看器") {
+            Button(model.viewerItem.map { model.isFavorite($0) ? "取消收藏" : "收藏" } ?? "收藏") {
+                model.toggleViewerFavorite()
+            }
+            .disabled(model.viewerItem == nil)
+
+            Button(model.viewerInfoVisible ? "隐藏信息" : "显示信息") {
+                model.viewerInfoVisible.toggle()
+            }
+            .disabled(model.viewerItem == nil)
+
+            Button("导出当前照片…") {
+                model.exportSelected()
+            }
+            .disabled(model.viewerItem == nil)
+
+            Divider()
+
+            Button(model.viewerFilmstripVisible ? "隐藏胶片带" : "显示胶片带") {
+                model.toggleViewerFilmstrip()
+            }
+            .disabled(model.viewerItem == nil)
+
+            Button(NSApp.keyWindow?.styleMask.contains(.fullScreen) == true ? "退出全屏" : "进入全屏") {
+                NSApp.keyWindow?.toggleFullScreen(nil)
+            }
+            .disabled(model.viewerItem == nil)
+
+            Divider()
+
+            Button("关闭查看器") {
+                model.closeViewer()
+            }
+            .keyboardShortcut(.cancelAction)
+            .disabled(model.viewerItem == nil)
         }
 
         CommandGroup(after: .toolbar) {
