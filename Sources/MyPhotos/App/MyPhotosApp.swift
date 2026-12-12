@@ -45,6 +45,14 @@ struct AppCommands: Commands {
 
             Divider()
 
+            Button("删除所选照片…") {
+                model.requestDeleteSelection()
+            }
+            .keyboardShortcut(.delete, modifiers: .command)
+            .disabled((model.selection.isEmpty && model.viewerItem == nil) || model.isDeleting)
+
+            Divider()
+
             Button(model.selectedItems.allSatisfy { model.isFavorite($0) } && !model.selection.isEmpty
                    ? "取消收藏所选" : "收藏所选") {
                 model.favoriteSelected()

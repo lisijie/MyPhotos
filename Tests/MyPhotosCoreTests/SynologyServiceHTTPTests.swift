@@ -552,6 +552,38 @@ final class SynologyServiceHTTPTests: XCTestCase {
         XCTAssertEqual(page.items.first?.favorite, true)
     }
 
+    func testDeleteSharedItemsUsesBrowseItemV7() async throws {
+        var deleteParams: [String: String] = [:]
+        MockURLProtocol.handler = { request in
+            let params = MockURLProtocol.queryItems(request)
+            if request.url?.path.hasSuffix("/auth.cgi") == true {
+                return MockURLProtocol.json(self.loginSuccess(), for: request)
+            }
+            if params["api"] == "SYNO.FotoTeam.Browse.Item" {
+                if params["method"] == "delete" {
+                    deleteParams = params
+                    return MockURLProtocol.json(["success": true, "data": [:]], for: request)
+                }
+                return MockURLProtocol.json(
+                    self.listResponse([
+                        self.itemJSON(id: 102, filename: "B.JPG"),
+                        self.itemJSON(id: 101, filename: "A.JPG"),
+                    ]),
+                    for: request
+                )
+            }
+            return MockURLProtocol.json(["success": false, "error": ["code": 102]], for: request)
+        }
+
+        let service = try makeService()
+        try await service.authenticate()
+        let page = try await service.fetchItems(scope: .timeline(space: .team),
+                                                offset: 0, limit: 10)
+        try await service.deleteItems(page.items)
+        XCTAssertEqual(deleteParams["version"], "7")
+        XCTAssertEqual(deleteParams["id"], "[101,102]")
+    }
+
     func testFavorites() async throws {
         var favoriteListCalls = 0
         var setFavoriteParams: [String: String] = [:]

@@ -8,6 +8,7 @@ public actor DemoService: PhotoLibraryService {
     private let library: DemoLibrary
     private let latencyEnabled: Bool
     private var favorites: Set<Int>
+    private var deletedIDs: Set<Int> = []
     private var imageCache: [String: Data] = [:]
     private var cacheOrder: [String] = []
 
@@ -57,7 +58,8 @@ public actor DemoService: PhotoLibraryService {
                     || (item.additional?.itemDescription?.lowercased().contains(needle) ?? false)
             }
         }
-        return makePage(all, offset: offset, limit: limit)
+        return makePage(all.filter { !deletedIDs.contains($0.id) },
+                        offset: offset, limit: limit)
     }
 
     public func fetchAlbums() async throws -> [PhotoAlbum] {
@@ -83,7 +85,7 @@ public actor DemoService: PhotoLibraryService {
     }
 
     public func favoriteIDs(space: PhotoSpace) async throws -> Set<Int> {
-        favorites
+        favorites.subtracting(deletedIDs)
     }
 
     public func setFavorite(itemID: Int, space: PhotoSpace, favorite: Bool) async throws {
@@ -94,6 +96,13 @@ public actor DemoService: PhotoLibraryService {
     public func searchItems(keyword: String, space: PhotoSpace,
                             offset: Int, limit: Int) async throws -> ItemPage {
         try await fetchItems(scope: .search(keyword: keyword), offset: offset, limit: limit)
+    }
+
+    public func deleteItems(_ items: [PhotoItem]) async throws {
+        try await simulateLatency(milliseconds: 60)
+        let ids = Set(items.map(\.id))
+        deletedIDs.formUnion(ids)
+        favorites.subtract(ids)
     }
 
     public func albumCover(for album: PhotoAlbum) async throws -> PhotoItem? {
@@ -122,6 +131,7 @@ public actor DemoService: PhotoLibraryService {
 
     public func signOut() async {
         favorites = library.initialFavoriteIDs
+        deletedIDs.removeAll()
     }
 
     // MARK: - Helpers

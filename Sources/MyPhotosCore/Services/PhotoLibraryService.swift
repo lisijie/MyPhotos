@@ -13,6 +13,7 @@ public protocol PhotoLibraryService: AnyObject, Sendable {
     func fetchPeople(space: PhotoSpace) async throws -> [PhotoPerson]
     func favoriteIDs(space: PhotoSpace) async throws -> Set<Int>
     func setFavorite(itemID: Int, space: PhotoSpace, favorite: Bool) async throws
+    func deleteItems(_ items: [PhotoItem]) async throws
     func searchItems(keyword: String, space: PhotoSpace,
                      offset: Int, limit: Int) async throws -> ItemPage
 

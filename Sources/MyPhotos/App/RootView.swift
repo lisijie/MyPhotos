@@ -39,6 +39,23 @@ struct RootView: View {
         } message: {
             Text(model.errorMessage ?? "")
         }
+        .confirmationDialog(
+            "删除照片？",
+            isPresented: Binding(
+                get: { !model.pendingDeleteItems.isEmpty },
+                set: { if !$0 { model.cancelDelete() } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("删除 \(model.pendingDeleteItems.count) 项", role: .destructive) {
+                model.confirmDelete()
+            }
+            Button("取消", role: .cancel) {
+                model.cancelDelete()
+            }
+        } message: {
+            Text("照片会进入群晖回收站（若已启用），否则永久删除。")
+        }
         .task {
             WindowCoordinator.shared.openWindow = openWindow
             model.bootstrap()

@@ -296,6 +296,11 @@ struct PhotoCell: View {
             model.copyFilenames()
         }
         Divider()
+        Button("删除照片…", role: .destructive) {
+            model.selectOnly(item)
+            model.requestDeleteSelection()
+        }
+        Divider()
         Button("全选") { model.selectAll() }
         if !model.selection.isEmpty {
             Button("取消选择") { model.clearSelection() }

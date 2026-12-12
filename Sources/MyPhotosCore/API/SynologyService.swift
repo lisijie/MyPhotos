@@ -506,6 +506,28 @@ public actor SynologyService: PhotoLibraryService {
         favoriteCache[space] = ids
     }
 
+    public func deleteItems(_ items: [PhotoItem]) async throws {
+        guard !items.isEmpty else { return }
+        try await ensureLoggedIn()
+        let grouped = Dictionary(grouping: items, by: \.space)
+        for (space, group) in grouped {
+            let allIDs = Array(Set(group.map(\.id))).sorted()
+            for start in stride(from: 0, to: allIDs.count, by: 500) {
+                let end = min(allIDs.count, start + 500)
+                let ids = Array(allIDs[start..<end])
+                let json = "[" + ids.map(String.init).joined(separator: ",") + "]"
+                try await apiSuccess(
+                    api: "\(space.apiPrefix).Browse.Item", method: "delete",
+                    params: ["version": "7", "id": json]
+                )
+            }
+            if var cached = favoriteCache[space] {
+                cached.subtract(allIDs)
+                favoriteCache[space] = cached
+            }
+        }
+    }
+
     // MARK: - Item listing helpers
 
     private func listPage(api: String, space: PhotoSpace, params: [String: String],

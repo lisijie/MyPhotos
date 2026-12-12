@@ -51,7 +51,10 @@ Synology Photos Web API，在 Mac 上提供接近系统「照片」App 的浏览
   保存原片到临时目录再播放，兼容更多 NAS 证书配置。
 - 演示模式视频提供带进度条和 Ken Burns 动效的预览。
 
-### 信息与导出
+### 信息、导出与删除
+- 选中照片后按 `⌘⌫` 删除；会先弹出确认，确认后通过 `SYNO.FotoTeam.Browse.Item` v7 的 `delete` 删除。
+- 删除后从列表移除；查看器中删除当前照片会自动切到下一张或关闭。
+- 若共享文件夹启用了 DSM 回收站，可在回收站恢复；没有回收站时会永久删除。
 - 右侧信息面板：拍摄时间、添加时间、尺寸、大小、相机、镜头、光圈、快门、
   ISO、焦距、地点、坐标、标签、描述与相关人物。
 - 单张导出使用保存面板；多选导出使用文件夹选择器，原图逐个下载并自动重命名
@@ -67,6 +70,7 @@ Synology Photos Web API，在 Mac 上提供接近系统「照片」App 的浏览
 | `⌘I` | 显示/隐藏信息面板 |
 | `⌘L` | 收藏/取消收藏所选 |
 | `⇧⌘E` | 导出所选 |
+| `⌘⌫` | 删除所选照片 |
 | `⌘R` | 刷新 |
 | `⌘=` / `⌘-` / `⌘0` | 放大/缩小/恢复缩略图 |
 | `←` / `→` | 查看器中上一张/下一张 |
@@ -195,7 +199,7 @@ swift scripts/make_icon.swift
 
 ## 测试
 
-`Tests/MyPhotosCoreTests` 包含 42 个 XCTest，覆盖：
+`Tests/MyPhotosCoreTests` 包含 44 个 XCTest，覆盖：
 
 - `PhotoItem` / 文件夹 / 人物 / EXIF / GPS 的容错 JSON 解码；
 - 按年、月、日分组及中文标题；
@@ -212,7 +216,7 @@ swift scripts/make_icon.swift
 
 ## 已知限制
 
-- 目前是**只读 + 导出**客户端：不支持上传、删除、创建/编辑相簿、分享链接、
+- 支持删除（移至 DSM 回收站），但不支持上传、创建/编辑相簿、分享链接、
   共享相簿口令等写操作。
 - 照片页有意只展示共享空间；相册使用账号可访问的相册。需要口令的共享相簿不在此版本中。
 - 共享空间收藏使用 `SYNO.FotoTeam.Browse.Item` v7 的 `set_favorite` /
@@ -248,7 +252,7 @@ Sources/
     Components/                   # 主题、缩略图、元数据、搜索框
 Resources/
   Info.plist, AppIcon.icns
-Tests/MyPhotosCoreTests/        # 42 个单元/HTTP 测试
+Tests/MyPhotosCoreTests/        # 44 个单元/HTTP 测试
 scripts/
   build_app.sh                    # 构建并组装 .app
   make_icon.swift                 # 生成 AppIcon.icns

@@ -39,6 +39,19 @@ final class DemoServiceTests: XCTestCase {
         XCTAssertTrue(Set(firstPage.items.map(\.id)).isDisjoint(with: Set(secondPage.items.map(\.id))))
     }
 
+    func testDeletingDemoItemsRemovesThemFromLists() async throws {
+        let service = makeService()
+        let initial = try await service.fetchItems(scope: .timeline(space: .team),
+                                                   offset: 0, limit: 500)
+        let targets = Array(initial.items.prefix(2))
+        try await service.deleteItems(targets)
+        let after = try await service.fetchItems(scope: .timeline(space: .team),
+                                                 offset: 0, limit: 500)
+        XCTAssertEqual(after.total, (initial.total ?? 0) - 2)
+        let deletedKeys = Set(targets.map(\.stableKey))
+        XCTAssertFalse(after.items.contains { deletedKeys.contains($0.stableKey) })
+    }
+
     func testTeamSpace() async throws {
         let service = makeService()
         let page = try await service.fetchItems(scope: .timeline(space: .team),

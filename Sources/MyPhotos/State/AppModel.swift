@@ -96,6 +96,8 @@ final class AppModel {
     var viewerInfoVisible = false
     var viewerFilmstripVisible = true
     private(set) var viewerRequestToken = 0
+    private(set) var pendingDeleteItems: [PhotoItem] = []
+    private(set) var isDeleting = false
     var toast: String?
 
     // Settings/cache
@@ -1030,6 +1032,69 @@ final class AppModel {
 
     func toggleViewerFilmstrip() {
         viewerFilmstripVisible.toggle()
+    }
+
+    // MARK: - Delete
+
+    func requestDeleteSelection() {
+        guard !isDeleting else { return }
+        var targets = selectedItems
+        if targets.isEmpty, let viewerItem {
+            targets = [viewerItem]
+        }
+        var seen = Set<String>()
+        targets = targets.filter { seen.insert($0.stableKey).inserted }
+        guard !targets.isEmpty else {
+            showToast("请选择要删除的照片")
+            return
+        }
+        pendingDeleteItems = targets
+    }
+
+    func cancelDelete() {
+        pendingDeleteItems = []
+    }
+
+    func confirmDelete() {
+        let targets = pendingDeleteItems
+        pendingDeleteItems = []
+        guard !targets.isEmpty, !isDeleting else { return }
+        Task { await performDelete(targets) }
+    }
+
+    private func performDelete(_ targets: [PhotoItem]) async {
+        guard let service else { return }
+        isDeleting = true
+        defer { isDeleting = false }
+        do {
+            try await service.deleteItems(targets)
+            let keys = Set(targets.map(\.stableKey))
+            let ids = Set(targets.map(\.id))
+            let removed = items.filter { keys.contains($0.stableKey) }.count
+            items.removeAll { keys.contains($0.stableKey) }
+            selection.subtract(keys)
+            favorites.subtract(ids)
+            if let totalCount {
+                self.totalCount = max(0, totalCount - removed)
+            }
+            if let session = viewer {
+                let remaining = session.items.filter { !keys.contains($0.stableKey) }
+                if remaining.isEmpty {
+                    viewer = nil
+                } else {
+                    let index = min(session.index, remaining.count - 1)
+                    viewer = ViewerSession(items: remaining, index: index)
+                    if let next = viewer?.current {
+                        selection = [next.stableKey]
+                        lastSelectedKey = next.stableKey
+                    }
+                }
+            }
+            showToast("已删除 \(targets.count) 项")
+        } catch {
+            errorMessage = "删除失败：\(error.localizedDescription)"
+            await reloadCurrentFolderOrPage()
+        }
     }
 
     // MARK: - Export
