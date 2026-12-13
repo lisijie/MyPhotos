@@ -268,9 +268,11 @@ Error handling:
   selection binding when the already-selected row is clicked.
 - Viewer background is `AppTheme.windowBackground`; the viewer forces dark color
   scheme locally so the rest of the window/sidebar does not change.
-- Viewer images must keep `.allowedDynamicRange(.high)`. macOS `NSImage` decodes
-  HEIC gain maps as HDR, but SwiftUI tone-maps HDR to SDR by default; without the
-  modifier the HDR original looks darker than the bright large thumbnail.
+- Viewer photos render through `HDRPhotoView` (an `NSImageView` with
+  `preferredImageDynamicRange = .high`), not `Image(nsImage:)`. SwiftUI
+  `.allowedDynamicRange(.high)` still tone-mapped NSImage-backed HDR originals to
+  SDR, causing a bright thumbnail followed by a dark original. Keep the image
+  view's `hitTest` returning nil so zoom/pan/double-click gestures reach SwiftUI.
 - Photo name/date/location live only in the info panel, not the viewer toolbar.
 - Filmstrip is optional; viewer arrows and keyboard navigation use `ViewerSession`.
 - Viewer image loading:

@@ -167,6 +167,41 @@ private final class ViewerZoom {
     }
 }
 
+/// AppKit-backed image view so HDR originals keep their extended range.
+/// SwiftUI's `Image(nsImage:)` still tone-maps NSImage-backed HDR content even
+/// with `.allowedDynamicRange(.high)`, which made the viewer flash bright (HDR
+/// thumbnail) and then turn dark (SDR original).
+private struct HDRPhotoView: NSViewRepresentable {
+    let image: NSImage
+
+    func makeNSView(context: Context) -> PassthroughImageView {
+        let view = PassthroughImageView()
+        view.imageScaling = .scaleProportionallyUpOrDown
+        view.imageAlignment = .alignCenter
+        view.imageFrameStyle = .none
+        view.animates = false
+        view.isEditable = false
+        view.focusRingType = .none
+        view.preferredImageDynamicRange = .high
+        return view
+    }
+
+    func updateNSView(_ nsView: PassthroughImageView, context: Context) {
+        nsView.image = image
+        nsView.preferredImageDynamicRange = .high
+    }
+
+    /// Let SwiftUI keep the zoom/pan/double-click gestures instead of the
+    /// NSImageView swallowing mouse events.
+    final class PassthroughImageView: NSImageView {
+        override var intrinsicContentSize: NSSize {
+            NSSize(width: NSView.noIntrinsicMetric, height: NSView.noIntrinsicMetric)
+        }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+}
+
 struct ViewerPhotoView: View {
     let item: PhotoItem
     @Environment(AppModel.self) private var model
@@ -179,10 +214,7 @@ struct ViewerPhotoView: View {
         GeometryReader { proxy in
             ZStack {
                 if let image {
-                    Image(nsImage: image)
-                        .resizable()
-                        .allowedDynamicRange(.high)
-                        .aspectRatio(contentMode: .fit)
+                    HDRPhotoView(image: image)
                         .frame(width: proxy.size.width, height: proxy.size.height)
                         .scaleEffect(zoom.scale)
                         .offset(x: zoom.offset.width + zoom.dragOffset.width,
