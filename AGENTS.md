@@ -271,8 +271,10 @@ Error handling:
 - Viewer photos render through `HDRPhotoView` (an `NSImageView` with
   `preferredImageDynamicRange = .high`), not `Image(nsImage:)`. SwiftUI
   `.allowedDynamicRange(.high)` still tone-mapped NSImage-backed HDR originals to
-  SDR, causing a bright thumbnail followed by a dark original. Keep the image
-  view's `hitTest` returning nil so zoom/pan/double-click gestures reach SwiftUI.
+  SDR. Also decode originals/large thumbnails through Core Image with
+  `.expandToHDR: true` + `NSCIImageRep`; plain `NSImage(data:)` reads only the SDR
+  base of an Apple HDR gain-map JPEG. Keep the image view's `hitTest` returning
+  nil so zoom/pan/double-click gestures reach SwiftUI.
 - Photo name/date/location live only in the info panel, not the viewer toolbar.
 - Filmstrip is optional; viewer arrows and keyboard navigation use `ViewerSession`.
 - Viewer image loading:

@@ -1,4 +1,5 @@
 import AppKit
+import CoreImage
 import Foundation
 
 /// Limits simultaneous image network requests so a slow NAS is not flooded by
@@ -93,8 +94,10 @@ public final class ThumbnailStore {
         let url = diskURL(for: key)
         let service = self.service
         let gate = networkGate
+        let preferHDR = size == .large
         let task = Task<NSImage?, Never> { [weak self] in
-            if let data = try? Data(contentsOf: url), let image = NSImage(data: data) {
+            if let data = try? Data(contentsOf: url),
+               let image = Self.decode(data, preferHDR: preferHDR) {
                 Self.touch(url)
                 return image
             }
@@ -109,7 +112,7 @@ public final class ThumbnailStore {
             }
             await gate.release()
 
-            guard let image = NSImage(data: data) else { return nil }
+            guard let image = Self.decode(data, preferHDR: preferHDR) else { return nil }
             await self?.storeOnDisk(data: data, at: url, original: false)
             return image
         }
@@ -140,7 +143,8 @@ public final class ThumbnailStore {
         let service = self.service
         let gate = networkGate
         let task = Task<NSImage?, Never> { [weak self] in
-            if let data = try? Data(contentsOf: url), let image = NSImage(data: data) {
+            if let data = try? Data(contentsOf: url),
+               let image = Self.decode(data, preferHDR: true) {
                 Self.touch(url)
                 return image
             }
@@ -157,7 +161,7 @@ public final class ThumbnailStore {
             }
             await gate.release()
 
-            guard let image = NSImage(data: data) else { return nil }
+            guard let image = Self.decode(data, preferHDR: true) else { return nil }
             await self?.storeOnDisk(data: data, at: url, original: true)
             return image
         }
@@ -321,6 +325,23 @@ public final class ThumbnailStore {
     }
 
     // MARK: - Keys
+
+    /// Decode with the HDR gain map applied when the file carries one. Plain
+    /// `NSImage(data:)` only reads the SDR base image, which makes HDR originals
+    /// look darker than the NAS thumbnail.
+    private static func decode(_ data: Data, preferHDR: Bool) -> NSImage? {
+        if preferHDR,
+           let ciImage = CIImage(data: data, options: [
+               .expandToHDR: true,
+               .applyOrientationProperty: true,
+           ]) {
+            let image = NSImage(size: NSSize(width: ciImage.extent.width,
+                                             height: ciImage.extent.height))
+            image.addRepresentation(NSCIImageRep(ciImage: ciImage))
+            return image
+        }
+        return NSImage(data: data)
+    }
 
     private func cacheKey(item: PhotoItem, size: ThumbnailSize) -> String {
         cacheKey(item: item, sizeName: size.apiValue)
