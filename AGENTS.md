@@ -17,7 +17,7 @@ directly as a SwiftPM executable.
   - `MyPhotosCore` (`Sources/MyPhotosCore`) — models, Synology API client, demo
     service, thumbnail cache, grouping. Fully testable.
   - `MyPhotos` (`Sources/MyPhotos`) — SwiftUI/AppKit application.
-- Tests: `Tests/MyPhotosCoreTests` (48 XCTest cases at the time of writing).
+- Tests: `Tests/MyPhotosCoreTests` (50 XCTest cases at the time of writing).
 - No third-party dependencies.
 
 ## First rules
@@ -189,6 +189,14 @@ Error handling:
   NAS (sleep/Wi‑Fi/DSM down), not a stuck image loader.
 - Page load failures show `errorMessage`; viewer image failures show a retry state.
   Do not silently leave an infinite `ProgressView`.
+- Image GETs (thumbnail/download) retry once on session errors 106/107/119 via
+  `refreshSessionOrNotify()`. If the automatic re-login needs the user (bad
+  password, OTP, disabled account), the service posts `.synologyLoginRequired`
+  and `AppModel.handleLoginRequired` returns to the login screen with the error.
+  Pure network failures must not sign the user out.
+- `AppModel.recoverImagesAfterActivation()` clears the thumbnail failure backoff
+  and bumps `imageRetryToken` when the app becomes active; keep it wired in
+  `RootView` so grid and viewer images recover after an outage.
 
 ## Image cache and network behavior
 
@@ -329,7 +337,7 @@ the Synology layer:
 - Verify album add/remove/rename/delete request shapes.
 - Do not make tests depend on a live NAS or mutate real data.
 
-Current test count is 48. If you add tests, update the count in `README.md` and the
+Current test count is 50. If you add tests, update the count in `README.md` and the
 test section here.
 
 ## Packaging and release

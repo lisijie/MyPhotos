@@ -309,6 +309,90 @@ final class SynologyServiceHTTPTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(loginCount, 2)
     }
 
+    func testThumbnailReloginsAfterSessionExpiry() async throws {
+        var loginCount = 0
+        var thumbnailCalls = 0
+        MockURLProtocol.handler = { request in
+            let params = MockURLProtocol.queryItems(request)
+            if request.url?.path.hasSuffix("/auth.cgi") == true {
+                loginCount += 1
+                return MockURLProtocol.json(self.loginSuccess(), for: request)
+            }
+            switch params["api"] {
+            case "SYNO.Foto.Browse.Item":
+                return MockURLProtocol.json(
+                    self.listResponse([self.itemJSON(id: 55, filename: "D.JPG")]),
+                    for: request
+                )
+            case "SYNO.Foto.Thumbnail":
+                thumbnailCalls += 1
+                if thumbnailCalls == 1 {
+                    return MockURLProtocol.json(
+                        ["success": false, "error": ["code": 106]],
+                        for: request
+                    )
+                }
+                return MockURLProtocol.binary(self.jpeg, for: request)
+            default:
+                return MockURLProtocol.json(["success": false, "error": ["code": 102]], for: request)
+            }
+        }
+
+        let service = try makeService()
+        try await service.authenticate()
+        let item = PhotoItem(id: 55, filename: "D.JPG",
+                             time: Date(timeIntervalSince1970: 1_700_000_000))
+        let data = try await service.thumbnailData(for: item, size: .medium)
+        XCTAssertEqual(data, jpeg)
+        XCTAssertEqual(thumbnailCalls, 2)
+        XCTAssertEqual(loginCount, 2)
+    }
+
+    func testThumbnailReauthFailureRequestsLogin() async throws {
+        var loginCount = 0
+        let loginExpectation = expectation(forNotification: .synologyLoginRequired, object: nil)
+        MockURLProtocol.handler = { request in
+            let params = MockURLProtocol.queryItems(request)
+            if request.url?.path.hasSuffix("/auth.cgi") == true {
+                loginCount += 1
+                if loginCount == 1 {
+                    return MockURLProtocol.json(self.loginSuccess(), for: request)
+                }
+                return MockURLProtocol.json(
+                    ["success": false, "error": ["code": 400]],
+                    for: request
+                )
+            }
+            switch params["api"] {
+            case "SYNO.Foto.Browse.Item":
+                return MockURLProtocol.json(
+                    self.listResponse([self.itemJSON(id: 56, filename: "E.JPG")]),
+                    for: request
+                )
+            case "SYNO.Foto.Thumbnail":
+                return MockURLProtocol.json(
+                    ["success": false, "error": ["code": 106]],
+                    for: request
+                )
+            default:
+                return MockURLProtocol.json(["success": false, "error": ["code": 102]], for: request)
+            }
+        }
+
+        let service = try makeService()
+        try await service.authenticate()
+        let item = PhotoItem(id: 56, filename: "E.JPG",
+                             time: Date(timeIntervalSince1970: 1_700_000_000))
+        do {
+            _ = try await service.thumbnailData(for: item, size: .medium)
+            XCTFail("Expected re-login to fail")
+        } catch {
+            // Expected.
+        }
+        await fulfillment(of: [loginExpectation], timeout: 1.0)
+        XCTAssertEqual(loginCount, 2)
+    }
+
     func testThumbnailAndDownload() async throws {
         var thumbnailParams: [String: String] = [:]
         var downloadParams: [String: String] = [:]

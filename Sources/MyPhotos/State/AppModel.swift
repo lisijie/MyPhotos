@@ -777,6 +777,29 @@ final class AppModel {
         imageRetryToken += 1
     }
 
+    /// After the app becomes active again, let images that failed during an
+    /// outage retry immediately instead of waiting for the backoff window.
+    func recoverImagesAfterActivation() {
+        guard let store, store.hasFailures else { return }
+        retryImages()
+    }
+
+    /// Called when the service cannot re-login automatically (bad password,
+    /// OTP, disabled account). Fall back to the login screen instead of leaving
+    /// every image request stuck on "照片加载失败".
+    func handleLoginRequired(message: String) {
+        guard sessionState == .ready, !isDemo else { return }
+        viewer = nil
+        searchText = ""
+        isSearchActive = false
+        service = nil
+        store = nil
+        pendingConnection = nil
+        pendingOTP = ""
+        sessionState = .loggedOut
+        loginError = message
+    }
+
     func refresh() {
         store?.clearFailures()
         Task {

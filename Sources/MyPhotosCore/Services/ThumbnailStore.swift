@@ -211,6 +211,8 @@ public final class ThumbnailStore {
         failures.removeAll()
     }
 
+    public var hasFailures: Bool { !failures.isEmpty }
+
     public func clearAll() {
         thumbnailMemory.removeAllObjects()
         originalMemory.removeAllObjects()

@@ -74,3 +74,9 @@ public enum SynologyAuthError: LocalizedError, Sendable {
         }
     }
 }
+
+
+public extension Notification.Name {
+    /// Posted when an automatic re-login fails and the user must sign in again.
+    static let synologyLoginRequired = Notification.Name("com.myphotos.mac.loginRequired")
+}

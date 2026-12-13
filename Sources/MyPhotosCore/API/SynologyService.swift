@@ -740,6 +740,15 @@ public actor SynologyService: PhotoLibraryService {
     // MARK: - Images
 
     public func thumbnailData(for item: PhotoItem, size: ThumbnailSize) async throws -> Data {
+        do {
+            return try await thumbnailDataOnce(for: item, size: size)
+        } catch let error as DSMServerError where error.isAuthenticationExpired {
+            try await refreshSessionOrNotify()
+            return try await thumbnailDataOnce(for: item, size: size)
+        }
+    }
+
+    private func thumbnailDataOnce(for item: PhotoItem, size: ThumbnailSize) async throws -> Data {
         try await ensureLoggedIn()
         guard let sid else { throw SynologyAuthError.notConnected }
         // Album items are sometimes returned by the personal album API even
@@ -770,6 +779,8 @@ public actor SynologyService: PhotoLibraryService {
                     let data = try await getData(url: url, api: api)
                     if Self.looksLikeImage(data) { return data }
                     lastError = PhotoLibraryError.invalidResponse
+                } catch let error as DSMServerError where error.isAuthenticationExpired {
+                    throw error
                 } catch {
                     lastError = error
                 }
@@ -779,6 +790,15 @@ public actor SynologyService: PhotoLibraryService {
     }
 
     public func originalData(for item: PhotoItem) async throws -> Data {
+        do {
+            return try await originalDataOnce(for: item)
+        } catch let error as DSMServerError where error.isAuthenticationExpired {
+            try await refreshSessionOrNotify()
+            return try await originalDataOnce(for: item)
+        }
+    }
+
+    private func originalDataOnce(for item: PhotoItem) async throws -> Data {
         try await ensureLoggedIn()
         guard let sid else { throw SynologyAuthError.notConnected }
         let api = "\(item.space.apiPrefix).Download"
@@ -959,6 +979,31 @@ public actor SynologyService: PhotoLibraryService {
         try await authenticate()
     }
 
+    /// Re-login after an expired session. If the login cannot proceed without
+    /// the user (bad password, OTP, disabled account), ask the app to show the
+    /// login screen instead of leaving every image request silently failing.
+    private func refreshSessionOrNotify() async throws {
+        do {
+            try await ensureFreshSession()
+        } catch let error as SynologyAuthError {
+            switch error {
+            case .invalidCredentials, .otpRequired, .otpInvalid,
+                 .accountDisabled, .ipBlocked:
+                let message = error.localizedDescription
+                await MainActor.run {
+                    NotificationCenter.default.post(
+                        name: .synologyLoginRequired,
+                        object: nil,
+                        userInfo: ["message": message]
+                    )
+                }
+            default:
+                break
+            }
+            throw error
+        }
+    }
+
     private func apiData<T: Decodable>(api: String, method: String,
                                        params: [String: String] = [:],
                                        retryAuth: Bool = true) async throws -> T {
@@ -989,7 +1034,7 @@ public actor SynologyService: PhotoLibraryService {
 
         let code = envelope.error?.code ?? -1
         if retryAuth, [106, 107, 119].contains(code) {
-            try await ensureFreshSession()
+            try await refreshSessionOrNotify()
             return try await apiData(api: api, method: method, params: params, retryAuth: false)
         }
         throw DSMServerError(code: code, api: api)
@@ -1032,14 +1077,14 @@ public actor SynologyService: PhotoLibraryService {
             }
             let code = envelope.error?.code ?? -1
             if retryAuth, [106, 107, 119].contains(code) {
-                try await ensureFreshSession()
+                try await refreshSessionOrNotify()
                 return try await apiDataGET(api: api, method: method,
                                             params: params, retryAuth: false)
             }
             throw DSMServerError(code: code, api: api)
         } catch let error as DSMServerError
                     where retryAuth && [106, 107, 119].contains(error.code) {
-            try await ensureFreshSession()
+            try await refreshSessionOrNotify()
             return try await apiDataGET(api: api, method: method,
                                         params: params, retryAuth: false)
         }
@@ -1056,7 +1101,7 @@ public actor SynologyService: PhotoLibraryService {
         guard envelope.success == true else {
             let code = envelope.error?.code ?? -1
             if retryAuth, [106, 107, 119].contains(code) {
-                try await ensureFreshSession()
+                try await refreshSessionOrNotify()
                 return try await apiSuccess(api: api, method: method, params: params, retryAuth: false)
             }
             throw DSMServerError(code: code, api: api)
@@ -1075,7 +1120,7 @@ public actor SynologyService: PhotoLibraryService {
             if !success {
                 let code = ((json["error"] as? [String: Any])?["code"] as? NSNumber)?.intValue ?? -1
                 if retryAuth, [106, 107, 119].contains(code) {
-                    try await ensureFreshSession()
+                    try await refreshSessionOrNotify()
                     return try await apiRawData(api: api, method: method, params: params, retryAuth: false)
                 }
                 throw DSMServerError(code: code, api: api)

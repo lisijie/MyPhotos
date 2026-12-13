@@ -98,6 +98,7 @@ Synology Photos Web API，在 Mac 上提供接近系统「照片」App 的浏览
 - 网格预取和实际请求统一使用 `medium` 尺寸，最多预取 40 张、4 路并发；全局图片网络请求上限为 6 路，避免压垮慢速 NAS。
 - 同一张图的并发请求会合并；磁盘命中时刷新访问时间，供 LRU 清理使用。
 - 加载失败采用指数退避（5 秒起，最长 60 秒）；任一张缩略图请求成功后立即清空失败记录。查看器加载失败会显示错误与「重试」，App 重新激活时也会自动重试。
+- 断网恢复后重新激活 App 会自动重试失败的图片。缩略图/原图请求遇到登录会话失效会自动重新登录；只有需要重新输入密码或 OTP 时才会回到登录界面。
 - 设置页显示缩略图 + 原图的总缓存占用，可手动刷新大小或清除。
 - 注意：时间线、文件夹和相册的**条目列表 API 结果暂未缓存**；图片缓存不改变这些列表请求的耗时。
 
@@ -213,7 +214,7 @@ swift scripts/make_icon.swift
 
 ## 测试
 
-`Tests/MyPhotosCoreTests` 包含 48 个 XCTest，覆盖：
+`Tests/MyPhotosCoreTests` 包含 50 个 XCTest，覆盖：
 
 - `PhotoItem` / 文件夹 / 人物 / EXIF / GPS 的容错 JSON 解码；
 - 按年、月、日分组及中文标题；
@@ -267,7 +268,7 @@ Sources/
     Components/                   # 主题、缩略图、元数据、搜索框
 Resources/
   Info.plist, AppIcon.icns
-Tests/MyPhotosCoreTests/        # 48 个单元/HTTP 测试
+Tests/MyPhotosCoreTests/        # 50 个单元/HTTP 测试
 scripts/
   build_app.sh                    # 构建并组装 .app
   make_icon.swift                 # 生成 AppIcon.icns

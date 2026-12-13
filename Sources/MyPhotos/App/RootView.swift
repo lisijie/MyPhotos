@@ -271,6 +271,14 @@ struct MainLibraryView: View {
         .onChange(of: model.isViewerOpen) { _, isOpen in
             updateSidebarVisibilityForViewer(isOpen: isOpen, enteringFullScreen: false)
         }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            model.recoverImagesAfterActivation()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .synologyLoginRequired)) { note in
+            model.handleLoginRequired(
+                message: note.userInfo?["message"] as? String ?? "登录会话已失效，请重新连接。"
+            )
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEnterFullScreenNotification)) { note in
             guard let window = note.object as? NSWindow,
                   window == NSApp.mainWindow,
