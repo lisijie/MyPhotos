@@ -181,6 +181,7 @@ struct ViewerPhotoView: View {
                 if let image {
                     Image(nsImage: image)
                         .resizable()
+                        .allowedDynamicRange(.high)
                         .aspectRatio(contentMode: .fit)
                         .frame(width: proxy.size.width, height: proxy.size.height)
                         .scaleEffect(zoom.scale)
