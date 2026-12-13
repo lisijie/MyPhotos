@@ -424,7 +424,8 @@ public struct PhotoItem: Identifiable, Hashable, Sendable, Decodable {
     }
 
     public var cacheKeyString: String {
-        "\(cacheNamespace)-\(space.rawValue)-\(id)-\(cacheKey ?? "none")"
+        let taken = Int(time.timeIntervalSince1970)
+        return "\(cacheNamespace)-\(space.rawValue)-\(id)-\(taken)-\(cacheKey ?? "none")"
     }
 
     /// Stable identifier that changes when the item is re-indexed.

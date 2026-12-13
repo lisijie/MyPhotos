@@ -106,6 +106,7 @@ struct RemoteThumbnail: View {
     @Environment(AppModel.self) private var model
 
     @State private var image: NSImage?
+    @State private var loadedItemKey: String?
 
     var body: some View {
         ZStack {
@@ -123,22 +124,39 @@ struct RemoteThumbnail: View {
         }
         .clipped()
         .task(id: taskID) {
-            if image == nil {
-                image = await model.store?.image(for: item, size: size,
-                                                 forceRetry: model.imageRetryToken > 0)
+            // Views such as the inspector thumbnail keep their state when the
+            // displayed item changes; drop the previous image before loading
+            // the new one so stale thumbnails never linger.
+            let key = itemKey
+            if loadedItemKey != key {
+                image = nil
+                loadedItemKey = key
             }
-            if image == nil, !Task.isCancelled {
+            guard image == nil else { return }
+
+            let loaded = await model.store?.image(for: item, size: size,
+                                                  forceRetry: model.imageRetryToken > 0)
+            guard !Task.isCancelled, itemKey == key else { return }
+            image = loaded
+
+            if loaded == nil {
                 // A transient NAS timeout should not leave a permanently blank
                 // cell. Retry once after the store's initial backoff window.
                 try? await Task.sleep(nanoseconds: 10_000_000_000)
-                guard !Task.isCancelled else { return }
-                image = await model.store?.image(for: item, size: size, forceRetry: true)
+                guard !Task.isCancelled, itemKey == key else { return }
+                let retried = await model.store?.image(for: item, size: size, forceRetry: true)
+                guard !Task.isCancelled, itemKey == key else { return }
+                image = retried
             }
         }
     }
 
+    private var itemKey: String {
+        "\(item.stableKey)-\(size.apiValue)-\(model.isDemo ? "demo" : "live")"
+    }
+
     private var taskID: String {
-        "\(item.stableKey)-\(size.apiValue)-\(model.isDemo ? "demo" : "live")-\(model.imageRetryToken)"
+        "\(itemKey)-\(model.imageRetryToken)"
     }
 }
 

@@ -10,15 +10,19 @@ struct SidebarView: View {
             Section("共享空间") {
                 Label("所有照片", systemImage: "photo.on.rectangle.angled")
                     .tag(SidebarItemID.timeline)
+                    .dismissViewerOnTap(model)
                 if model.favoritesAvailable {
                     Label("收藏", systemImage: "heart")
                         .badge(model.favorites.count)
                         .tag(SidebarItemID.favorites)
+                        .dismissViewerOnTap(model)
                 }
                 Label("最近添加", systemImage: "clock")
                     .tag(SidebarItemID.recentlyAdded)
+                    .dismissViewerOnTap(model)
                 Label("人物", systemImage: "person.crop.square")
                     .tag(SidebarItemID.people)
+                    .dismissViewerOnTap(model)
             }
 
             if !model.albums.isEmpty {
@@ -46,6 +50,7 @@ struct SidebarView: View {
                                 model.promptDeleteAlbum(album)
                             }
                         }
+                        .dismissViewerOnTap(model)
                     }
                 }
             }
@@ -61,10 +66,13 @@ struct SidebarView: View {
             Section("媒体类型") {
                 Label("视频", systemImage: "video")
                     .tag(SidebarItemID.media(.video))
+                    .dismissViewerOnTap(model)
                 Label("照片", systemImage: "photo")
                     .tag(SidebarItemID.media(.photo))
+                    .dismissViewerOnTap(model)
                 Label("实况照片", systemImage: "livephoto")
                     .tag(SidebarItemID.media(.live))
+                    .dismissViewerOnTap(model)
             }
         }
         .listStyle(.sidebar)
@@ -144,14 +152,31 @@ struct FolderSidebarRow: View {
     let depth: Int
     @Environment(AppModel.self) private var model
 
+    private var isSelected: Bool {
+        model.selectionID == .folder(id: folder.id, name: folder.displayName)
+    }
+
+    @ViewBuilder
     var body: some View {
+        if isSelected {
+            // The List does not notify us when the already-selected row is
+            // clicked again; reload the folder so the click has a visible result.
+            rowContent
+                .contentShape(Rectangle())
+                .onTapGesture { model.reselectCurrentFolder() }
+        } else {
+            rowContent
+        }
+    }
+
+    private var rowContent: some View {
         HStack(spacing: 5) {
             Button {
                 model.toggleFolderExpansion(folder)
             } label: {
                 Image(systemName: model.isFolderExpanded(folder.id) ? "chevron.down" : "chevron.right")
                     .font(.system(size: 8, weight: .semibold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(isSelected ? Color.white.opacity(0.9) : Color.secondary)
                     .frame(width: 16, height: 16)
                     .contentShape(Rectangle())
             }
@@ -159,14 +184,36 @@ struct FolderSidebarRow: View {
             .controlSize(.mini)
             Image(systemName: "folder")
                 .font(.system(size: 11.5))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(isSelected ? Color.white : Color.secondary)
             Text(folder.displayName)
                 .font(.system(size: 12))
+                .foregroundStyle(isSelected ? Color.white : Color.primary)
                 .lineLimit(1)
             Spacer(minLength: 0)
         }
         .padding(.leading, CGFloat(min(depth, 5)) * 12)
         .tag(SidebarItemID.folder(id: folder.id, name: folder.displayName))
+    }
+}
+
+/// A sidebar click must also leave the inline viewer when the clicked row is
+/// already the current selection: in that case `List` never updates the
+/// selection binding, so `AppModel.select` is not called.
+private struct ViewerDismissOnTap: ViewModifier {
+    let action: () -> Void
+
+    func body(content: Content) -> some View {
+        content.simultaneousGesture(TapGesture().onEnded { action() })
+    }
+}
+
+private extension View {
+    func dismissViewerOnTap(_ model: AppModel) -> some View {
+        modifier(ViewerDismissOnTap {
+            if model.isViewerOpen {
+                model.closeViewer()
+            }
+        })
     }
 }
 

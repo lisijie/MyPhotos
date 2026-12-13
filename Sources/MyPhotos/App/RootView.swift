@@ -133,10 +133,12 @@ struct MainLibraryView: View {
                     Text(model.screenTitle)
                         .font(.system(size: 13, weight: .semibold))
                         .lineLimit(1)
-                    Text(model.countSubtitle)
-                        .font(.system(size: 9.5))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                    if !model.countSubtitle.isEmpty {
+                        Text(model.countSubtitle)
+                            .font(.system(size: 9.5))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
                 }
                 .frame(minWidth: 160)
                 if !model.showPeopleGallery && !model.isViewerOpen {

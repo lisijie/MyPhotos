@@ -279,6 +279,8 @@ struct InspectorAction: View {
     var tint: Color?
     var action: () -> Void
 
+    @State private var hovered = false
+
     var body: some View {
         Button(action: action) {
             VStack(spacing: 3) {
@@ -291,8 +293,13 @@ struct InspectorAction: View {
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 7)
-            .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .background {
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(.quaternary.opacity(hovered ? 0.95 : 0.45))
+            }
         }
         .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+        .animation(.easeOut(duration: 0.12), value: hovered)
     }
 }

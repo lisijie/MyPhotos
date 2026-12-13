@@ -149,8 +149,8 @@ final class AppModel {
         if isSearchActive { return items.isEmpty ? "无结果" : "\(items.count) 个结果" }
         if showPeopleGallery { return "\(people.count) 人" }
         if isLoading && items.isEmpty { return "正在载入…" }
-        if let totalCount { return DisplayFormat.count(totalCount) }
-        return DisplayFormat.count(items.count)
+        guard let totalCount else { return "" }
+        return DisplayFormat.count(totalCount)
     }
 
     var viewerItem: PhotoItem? { viewer?.current }
@@ -494,6 +494,12 @@ final class AppModel {
     }
 
     func select(_ item: SidebarItemID, pushHistory: Bool = true) {
+        // Choosing a sidebar section is an explicit request to browse the list;
+        // leave the inline viewer so the new scope's photos are visible.
+        if viewer != nil {
+            closeViewer()
+        }
+
         let wasSearching = isSearchActive
         if isSearchActive {
             searchText = ""
@@ -558,6 +564,22 @@ final class AppModel {
         case .person(let id, let name):
             configureScope(.person(id: id, name: name, space: .team), title: name)
         }
+    }
+
+    /// Clicking the already-selected folder row does not update the List
+    /// selection, so refresh it explicitly instead of leaving the click silent.
+    func reselectCurrentFolder() {
+        guard case .folder(let id, let name, _) = currentScope else { return }
+        if viewer != nil { closeViewer() }
+        if isSearchActive {
+            // Reuse the normal selection path so the search state is cleared
+            // and the folder scope is restored.
+            select(.folder(id: id, name: name))
+            return
+        }
+        guard !isLoading else { return }
+        showToast("正在刷新文件夹…")
+        Task { await loadFolderRecursive(folderID: id) }
     }
 
     private func configureScope(_ scope: LibraryScope, title: String) {
@@ -689,7 +711,7 @@ final class AppModel {
                 let page = try await service.fetchItems(scope: scope, offset: 0, limit: pageSize)
                 guard generation == loadGeneration else { return }
                 items = page.items
-                totalCount = page.total ?? page.items.count
+                totalCount = page.total ?? knownTotal(for: scope)
                 hasMore = page.hasMore
                 if case .search = scope {
                     screenTitle = "搜索"
@@ -699,13 +721,33 @@ final class AppModel {
             } catch {
                 guard generation == loadGeneration else { return }
                 items = []
-                totalCount = 0
+                totalCount = nil
                 hasMore = false
                 isLoading = false
                 errorMessage = error.localizedDescription
             }
         } else {
             await loadMore()
+        }
+    }
+
+    /// Some APIs (notably the shared-space timeline) omit `total`. Use counts
+    /// already returned by the catalog APIs instead of showing a loaded count.
+    private func knownTotal(for scope: LibraryScope) -> Int? {
+        switch scope {
+        case .favorites:
+            guard favoritesAvailable, !favorites.isEmpty else { return nil }
+            return favorites.count
+        case .album(let id, _):
+            guard let count = albums.first(where: { $0.id == id })?.itemCount,
+                  count > 0 else { return nil }
+            return count
+        case .person(let id, _, _):
+            guard let count = people.first(where: { $0.id == id })?.itemCount,
+                  count > 0 else { return nil }
+            return count
+        default:
+            return nil
         }
     }
 
@@ -815,7 +857,7 @@ final class AppModel {
                                                     offset: 0, limit: pageSize)
             guard generation == loadGeneration else { return }
             items = page.items
-            totalCount = page.total ?? page.items.count
+            totalCount = page.total
             hasMore = page.hasMore
             screenTitle = "搜索"
             isLoading = false
@@ -823,7 +865,7 @@ final class AppModel {
         } catch {
             guard generation == loadGeneration else { return }
             items = []
-            totalCount = 0
+            totalCount = nil
             hasMore = false
             isLoading = false
             errorMessage = error.localizedDescription

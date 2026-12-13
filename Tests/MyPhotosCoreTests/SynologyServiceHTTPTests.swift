@@ -361,6 +361,9 @@ final class SynologyServiceHTTPTests: XCTestCase {
 
     func testSharedSpaceSearchFavoritesAndItems() async throws {
         var searchAPIs: [String] = []
+        var searchMethods: [String] = []
+        var searchParams: [String: String] = [:]
+        var searchPaths: [String] = []
         var favoriteListParams: [String: String] = [:]
         var setFavoriteAPI: String?
         MockURLProtocol.handler = { request in
@@ -394,6 +397,9 @@ final class SynologyServiceHTTPTests: XCTestCase {
                 )
             case "SYNO.FotoTeam.Search.Search":
                 searchAPIs.append(api)
+                searchMethods.append(request.httpMethod ?? "")
+                searchParams = params
+                searchPaths.append(request.url?.path ?? "")
                 return MockURLProtocol.json(
                     self.listResponse([self.itemJSON(id: 13, filename: "SHARED_SEARCH.JPG")]),
                     for: request
@@ -416,6 +422,12 @@ final class SynologyServiceHTTPTests: XCTestCase {
         XCTAssertEqual(search.items.first?.filename, "SHARED_SEARCH.JPG")
         XCTAssertEqual(search.items.first?.space, .team)
         XCTAssertEqual(searchAPIs, ["SYNO.FotoTeam.Search.Search"])
+        XCTAssertEqual(searchMethods, ["GET"])
+        XCTAssertEqual(searchPaths, ["/webapi/entry.cgi"])
+        XCTAssertEqual(searchParams["version"], "1")
+        XCTAssertEqual(searchParams["keyword"], "\"SHARED\"")
+        XCTAssertEqual(searchParams["additional"], "[\"thumbnail\"]")
+        XCTAssertEqual(searchParams["_sid"], "SID123")
 
         let favorites = try await service.favoriteIDs(space: .team)
         XCTAssertEqual(favorites, [14])
@@ -424,6 +436,39 @@ final class SynologyServiceHTTPTests: XCTestCase {
 
         try await service.setFavorite(itemID: 14, space: .team, favorite: true)
         XCTAssertEqual(setFavoriteAPI, "SYNO.FotoTeam.Browse.Item")
+    }
+
+    func testTeamTimelineWithoutTotalKeepsPaging() async throws {
+        var listParams: [String: String] = [:]
+        MockURLProtocol.handler = { request in
+            let params = MockURLProtocol.queryItems(request)
+            if request.url?.path.hasSuffix("/auth.cgi") == true {
+                return MockURLProtocol.json(self.loginSuccess(), for: request)
+            }
+            if params["api"] == "SYNO.FotoTeam.Browse.Item" {
+                listParams = params
+                return MockURLProtocol.json([
+                    "success": true,
+                    "data": [
+                        "list": [
+                            self.itemJSON(id: 21, filename: "A.JPG"),
+                            self.itemJSON(id: 22, filename: "B.JPG"),
+                        ],
+                    ],
+                ], for: request)
+            }
+            return MockURLProtocol.json(["success": false, "error": ["code": 102]], for: request)
+        }
+
+        let service = try makeService()
+        try await service.authenticate()
+        let page = try await service.fetchItems(scope: .timeline(space: .team),
+                                                offset: 0, limit: 2)
+        XCTAssertEqual(page.items.count, 2)
+        XCTAssertNil(page.total)
+        XCTAssertTrue(page.hasMore)
+        XCTAssertEqual(listParams["version"], "7")
+        XCTAssertEqual(listParams["api"], "SYNO.FotoTeam.Browse.Item")
     }
 
     func testThumbnailUsesUnitIDAndVersionTwo() async throws {

@@ -5,6 +5,8 @@ import MyPhotosCore
 struct LibraryGridView: View {
     @Environment(AppModel.self) private var model
 
+    @State private var scrollPager = GridScrollPager()
+
     private let gridPadding: CGFloat = 18
 
     private var cellSize: CGFloat {
@@ -35,6 +37,7 @@ struct LibraryGridView: View {
                             }
                         }
                         .padding(.top, 1)
+                        .background(GridScrollViewReader(pager: scrollPager))
                     }
                     .scrollIndicators(.automatic)
                     .onChange(of: model.selectionID) { _, _ in
@@ -46,11 +49,71 @@ struct LibraryGridView: View {
                     .onChange(of: model.groupMode) { _, _ in
                         scrollProxy.scrollTo("top", anchor: .top)
                     }
+                    .background(
+                        KeyDownMonitor { event in
+                            handleGridKey(event, columns: count, scrollProxy: scrollProxy)
+                        }
+                    )
                 }
             }
             .background(AppTheme.windowBackground)
             .animation(.easeOut(duration: 0.18), value: model.zoom)
         }
+    }
+
+    private func handleGridKey(_ event: NSEvent, columns: Int,
+                               scrollProxy: ScrollViewProxy) -> Bool {
+        guard !model.isViewerOpen, !model.showPeopleGallery,
+              event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
+              !isTextOrSidebarResponder(event.window?.firstResponder)
+        else { return false }
+
+        switch event.keyCode {
+        case 116:                                  // page up
+            scrollPager.page(up: true)
+            return true
+        case 121:                                  // page down
+            scrollPager.page(up: false)
+            return true
+        default:
+            break
+        }
+
+        let offset: Int
+        switch event.keyCode {
+        case 123: offset = -1                      // left
+        case 124: offset = 1                       // right
+        case 126: offset = -max(1, columns)        // up
+        case 125: offset = max(1, columns)         // down
+        default: return false
+        }
+
+        let ordered = model.sections.flatMap(\.items)
+        guard !ordered.isEmpty else { return false }
+
+        let currentIndex = ordered.firstIndex(where: { $0.stableKey == model.lastSelectedKey })
+            ?? ordered.firstIndex(where: { model.selection.contains($0.stableKey) })
+        let targetIndex: Int
+        if let currentIndex {
+            targetIndex = min(max(0, currentIndex + offset), ordered.count - 1)
+        } else {
+            targetIndex = 0
+        }
+        guard targetIndex != currentIndex || model.selection.count != 1 else { return true }
+
+        let item = ordered[targetIndex]
+        model.selectOnly(item)
+        DispatchQueue.main.async {
+            scrollProxy.scrollTo(item.stableKey, anchor: .center)
+        }
+        return true
+    }
+
+    private func isTextOrSidebarResponder(_ responder: NSResponder?) -> Bool {
+        guard let responder else { return false }
+        if responder is NSTextView || responder is NSTextField { return true }
+        if responder is NSTableView || responder is NSOutlineView { return true }
+        return responder is NSControl
     }
 
     private func contentGrid(columns: [GridItem], cellWidth: CGFloat) -> some View {
@@ -61,6 +124,7 @@ struct LibraryGridView: View {
                     LazyVGrid(columns: columns, spacing: spacing) {
                         ForEach(section.items) { item in
                             PhotoCell(item: item, side: cellWidth)
+                                .id(item.stableKey)
                                 .onAppear {
                                     if item.id == model.items.last?.id {
                                         Task { await model.loadMore() }
@@ -175,6 +239,60 @@ struct LibraryGridView: View {
         switch model.selectionID {
         case .favorites: return "在照片上点击心形按钮即可收藏。"
         default: return nil
+        }
+    }
+}
+
+@MainActor
+private final class GridScrollPager {
+    weak var scrollView: NSScrollView?
+
+    func page(up: Bool) {
+        guard let scrollView else { return }
+        let clip = scrollView.contentView
+        let pageHeight = max(1, clip.bounds.height * 0.9)
+        var origin = clip.bounds.origin
+        origin.y += up ? -pageHeight : pageHeight
+        let target = clip.constrainBoundsRect(
+            CGRect(origin: origin, size: clip.bounds.size)
+        )
+        clip.scroll(to: target.origin)
+        scrollView.reflectScrolledClipView(clip)
+    }
+}
+
+/// Captures the grid's AppKit scroll view so Page Up/Down can scroll by a
+/// viewport instead of an approximate item offset.
+private struct GridScrollViewReader: NSViewRepresentable {
+    let pager: GridScrollPager
+
+    func makeNSView(context: Context) -> ReaderView {
+        let view = ReaderView()
+        view.pager = pager
+        return view
+    }
+
+    func updateNSView(_ nsView: ReaderView, context: Context) {
+        nsView.pager = pager
+        nsView.captureScrollView()
+    }
+
+    final class ReaderView: NSView {
+        weak var pager: GridScrollPager?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            captureScrollView()
+        }
+
+        func captureScrollView() {
+            guard let pager else { return }
+            // `enclosingScrollView` is not resolved until the hosting view is
+            // installed in the AppKit hierarchy.
+            DispatchQueue.main.async { [weak self, weak pager] in
+                guard let self else { return }
+                pager?.scrollView = self.enclosingScrollView
+            }
         }
     }
 }
@@ -340,7 +458,13 @@ private struct PhotoClickCatcher: NSViewRepresentable {
         var onSingle: ((NSEvent.ModifierFlags) -> Void)?
         var onDouble: (() -> Void)?
 
+        override var acceptsFirstResponder: Bool { true }
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+        override func mouseDown(with event: NSEvent) {
+            // Route arrow keys to the grid after any photo click.
+            window?.makeFirstResponder(self)
+        }
 
         override func hitTest(_ point: NSPoint) -> NSView? {
             guard let type = NSApp.currentEvent?.type else {

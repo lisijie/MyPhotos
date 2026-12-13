@@ -17,7 +17,7 @@ directly as a SwiftPM executable.
   - `MyPhotosCore` (`Sources/MyPhotosCore`) — models, Synology API client, demo
     service, thumbnail cache, grouping. Fully testable.
   - `MyPhotos` (`Sources/MyPhotos`) — SwiftUI/AppKit application.
-- Tests: `Tests/MyPhotosCoreTests` (46 XCTest cases at the time of writing).
+- Tests: `Tests/MyPhotosCoreTests` (48 XCTest cases at the time of writing).
 - No third-party dependencies.
 
 ## First rules
@@ -136,10 +136,15 @@ Browsing:
 - Folders: `SYNO.FotoTeam.Browse.Folder` v2.
 - People: `SYNO.FotoTeam.Browse.Person` v3 (covers load after NAS delays).
 - Recently added: `SYNO.FotoTeam.Browse.RecentlyAdded`.
-- Search: `SYNO.FotoTeam.Search.Search`.
+- Search: `SYNO.FotoTeam.Search.Search` v1 `list_item`, **GET only**. Sending it as
+  a form POST returns code 120. Its `additional` parameter accepts only
+  `["thumbnail"]`; the full `Browse.Item` set also returns 120. Quote the keyword
+  first and fall back to the raw keyword when the quoted query is empty or rejected.
 - Favorites: `SYNO.FotoTeam.Browse.Item` v7 `set_favorite` / `favorite_only`
   and `additional:["favorite"]`; Photos 1.9.1 has no `SYNO.FotoTeam.Favorite` listing.
 - Media filters use item list parameters; do not add unsupported `sort_by`.
+- Team timeline `Browse.Item` responses have no `total`/`count`; keep paging based
+  on page fullness and hide the toolbar count instead of showing the loaded count.
 
 Images and video:
 
@@ -192,7 +197,9 @@ Error handling:
 - Memory: thumbnails 600 items / ~320 MB; originals 30 / ~384 MB.
 - Disk: thumbnails 1.5 GB / 30 days; originals 4 GB / 14 days.
 - LRU cleanup on init and every 50 writes.
-- Cache key includes server namespace, space, item ID, Synology `cache_key`, and size.
+- Cache key includes server namespace, space, item ID, capture time, Synology
+  `cache_key`, and size. The capture time keeps same-filename/different-photo items
+  from sharing a thumbnail cache entry.
 - Global network gate: 6 concurrent image requests.
 - Prefetch: up to 40 visible items, 4 concurrent, `.medium`.
 - Failure backoff: 5s initial, exponential, capped at 60s. **A success clears all
@@ -223,6 +230,13 @@ Error handling:
   `.thinMaterial` without checking full-screen inspector colors.
 - Scrollbars are forced to overlay style by `ScrollChromeConfigurator`; preserve
   the Photos-like floating rounded thumb.
+- Double-clicking a non-interactive toolbar/titlebar background calls
+  `NSWindow.performZoom` (maximize, then restore). The `AppDelegate` local event
+  monitor does this because the unified SwiftUI toolbar does not reliably honor
+  the system titlebar double-click action. Hit-testing must exclude toolbar
+  controls (`NSControl`, buttons, slider, search field, window widgets); the
+  monitor also consumes the handled mouse down/up so the system does not run a
+  second titlebar action.
 
 ### Toolbar
 
@@ -240,6 +254,10 @@ Error handling:
 
 - Inline in the detail area; no separate window.
 - Full-screen automatically hides the sidebar and restores it on exit.
+- Selecting any sidebar row exits the viewer so the corresponding list is shown.
+  `AppModel.select` closes the viewer (also covers history/person navigation);
+  rows additionally use `dismissViewerOnTap` because `List` does not write the
+  selection binding when the already-selected row is clicked.
 - Viewer background is `AppTheme.windowBackground`; the viewer forces dark color
   scheme locally so the rest of the window/sidebar does not change.
 - Photo name/date/location live only in the info panel, not the viewer toolbar.
@@ -255,16 +273,32 @@ Error handling:
 
 - Single click selects immediately. Do not use SwiftUI single/double tap
   disambiguation; `PhotoClickCatcher` is deliberate.
+- Arrow keys move the single selection (←/→ one item, ↑/↓ one grid row) and scroll
+  the selected item into view. Page Up/Down scroll the grid by 90% of the viewport
+  without changing selection. `LibraryGridView` installs a `KeyDownMonitor` behind
+  the grid and skips when a text field, control, or sidebar table is first responder.
+  `ClickView` becomes first responder on mouse down so keys work right after clicking
+  a photo. `GridScrollViewReader` captures the AppKit scroll view for page scrolling.
 - Selected cells use only a blue border. No top-left checkmark.
 - No bottom selection bar; export/delete/album actions are in the toolbar or context
   menu.
 - Sidebar icons are all `.secondary` gray through `SidebarIconLabelStyle`.
 - Folder chevrons use `.buttonStyle(.plain)` + `.secondary`; `.borderless` inherits
   accent blue. Do not reintroduce the blue/gray mismatch.
+- Folder rows rely on the List selection/tag for native highlight and sidebar
+  keyboard navigation. The already-selected row gets an extra `onTapGesture`
+  calling `AppModel.reselectCurrentFolder()`: `List` never writes the selection
+  binding for a repeated click, so without this the click is silently ignored.
+  Do not use `.selectionDisabled` or a manual selection background; that breaks
+  the native highlight and keyboard navigation.
 - Folders are first-level by default with expandable nested children; selecting a
   folder must aggregate descendants recursively.
 - Albums appear above folders; people use covers from the person API.
 - The sidebar scroll bar overlay and translucency are intentional.
+- The inspector reuses its thumbnail view across selections, so `RemoteThumbnail`
+  must clear `image` when `itemKey` changes; otherwise the previous photo's
+  thumbnail is left behind. Inspector action buttons (`InspectorAction`) use a
+  background-fill hover highlight.
 
 ## Tests and verification
 
@@ -295,7 +329,7 @@ the Synology layer:
 - Verify album add/remove/rename/delete request shapes.
 - Do not make tests depend on a live NAS or mutate real data.
 
-Current test count is 46. If you add tests, update the count in `README.md` and the
+Current test count is 48. If you add tests, update the count in `README.md` and the
 test section here.
 
 ## Packaging and release

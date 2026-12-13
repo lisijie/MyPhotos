@@ -69,6 +69,14 @@ final class PhotoItemDecodingTests: XCTestCase {
         XCTAssertEqual(item.fileExtension, "jpg")
     }
 
+    func testCacheKeySeparatesSameIDAndFilenameByCaptureTime() {
+        let first = PhotoItem(id: 42, filename: "IMG_0001.JPG",
+                              time: Date(timeIntervalSince1970: 1_700_000_000))
+        let second = PhotoItem(id: 42, filename: "IMG_0001.JPG",
+                               time: Date(timeIntervalSince1970: 1_700_100_000))
+        XCTAssertNotEqual(first.cacheKeyString, second.cacheKeyString)
+    }
+
     func testIndexedTimeIsDecodedFromMilliseconds() throws {
         let item = try JSONDecoder.synology().decode(PhotoItem.self, from: json)
         let expected = Date(timeIntervalSince1970: 1_633_867_030.761)
