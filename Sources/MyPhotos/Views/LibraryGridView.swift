@@ -262,19 +262,34 @@ private final class GridScrollPager {
 }
 
 /// Captures the grid's AppKit scroll view so Page Up/Down can scroll by a
-/// viewport instead of an approximate item offset.
+/// viewport instead of an approximate item offset, and smooths discrete
+/// mouse-wheel scrolling. Trackpad scrolling keeps its native momentum; the
+/// wheel animation provides an exponential ease-out (damped) response instead
+/// of jumping by whole notches.
 private struct GridScrollViewReader: NSViewRepresentable {
     let pager: GridScrollPager
 
     func makeNSView(context: Context) -> ReaderView {
         let view = ReaderView()
         view.pager = pager
+        context.coordinator.view = view
+        context.coordinator.pager = pager
+        context.coordinator.installScrollMonitor()
         return view
     }
 
     func updateNSView(_ nsView: ReaderView, context: Context) {
         nsView.pager = pager
         nsView.captureScrollView()
+        context.coordinator.pager = pager
+    }
+
+    static func dismantleNSView(_ nsView: ReaderView, coordinator: Coordinator) {
+        coordinator.removeScrollMonitor()
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
     }
 
     final class ReaderView: NSView {
@@ -290,9 +305,139 @@ private struct GridScrollViewReader: NSViewRepresentable {
             // `enclosingScrollView` is not resolved until the hosting view is
             // installed in the AppKit hierarchy.
             DispatchQueue.main.async { [weak self, weak pager] in
-                guard let self else { return }
-                pager?.scrollView = self.enclosingScrollView
+                guard let self, let scrollView = self.enclosingScrollView else { return }
+                // Keep the native rubber-band bounce at the list edges.
+                scrollView.verticalScrollElasticity = .allowed
+                pager?.scrollView = scrollView
             }
+        }
+    }
+
+    @MainActor
+    final class Coordinator {
+        weak var view: ReaderView?
+        weak var pager: GridScrollPager?
+        private var scrollMonitor: Any?
+        private var smoothTimer: Timer?
+        private var targetY: CGFloat = 0
+        private var lastTick: CFTimeInterval = 0
+        private var isSmoothing = false
+
+        func installScrollMonitor() {
+            guard scrollMonitor == nil else { return }
+            scrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+                guard let self else { return event }
+                return self.handleScrollWheel(event) ? nil : event
+            }
+        }
+
+        func removeScrollMonitor() {
+            if let scrollMonitor {
+                NSEvent.removeMonitor(scrollMonitor)
+                self.scrollMonitor = nil
+            }
+            stopSmoothing()
+        }
+
+        private func handleScrollWheel(_ event: NSEvent) -> Bool {
+            guard let view, let pager, let scrollView = pager.scrollView,
+                  let window = scrollView.window,
+                  event.window === window,
+                  !view.isHiddenOrHasHiddenAncestor,
+                  event.scrollingDeltaY != 0,
+                  pointerIsOver(scrollView, event: event)
+            else { return false }
+
+            // Trackpads already deliver fine-grained deltas with system
+            // momentum, so leave that physics alone and stop any in-flight
+            // wheel animation before it can fight the native scroll.
+            guard !event.hasPreciseScrollingDeltas else {
+                stopSmoothing()
+                return false
+            }
+
+            beginSmoothingIfNeeded(for: scrollView)
+            let points = event.scrollingDeltaY * max(1, scrollView.verticalLineScroll)
+            let direction: CGFloat = scrollView.contentView.isFlipped ? -1 : 1
+            targetY = constrainedOriginY(targetY + direction * points, in: scrollView)
+            startTimerIfNeeded()
+            return true
+        }
+
+        /// Only consume wheel events whose pointer is over the grid. This keeps
+        /// the sidebar, inspector, viewer and filmstrip scrolling untouched.
+        private func pointerIsOver(_ scrollView: NSScrollView, event: NSEvent) -> Bool {
+            guard let window = scrollView.window,
+                  let themeFrame = window.contentView?.superview else { return false }
+            let point = themeFrame.convert(event.locationInWindow, from: nil)
+            guard let hit = themeFrame.hitTest(point) else { return false }
+            var current: NSView? = hit
+            while let view = current {
+                if view === scrollView { return true }
+                current = view.superview
+            }
+            return false
+        }
+
+        private func beginSmoothingIfNeeded(for scrollView: NSScrollView) {
+            guard !isSmoothing else { return }
+            targetY = scrollView.contentView.bounds.origin.y
+            lastTick = CACurrentMediaTime()
+            isSmoothing = true
+        }
+
+        private func constrainedOriginY(_ y: CGFloat, in scrollView: NSScrollView) -> CGFloat {
+            let clip = scrollView.contentView
+            let rect = CGRect(x: clip.bounds.origin.x, y: y,
+                              width: clip.bounds.width, height: clip.bounds.height)
+            return clip.constrainBoundsRect(rect).origin.y
+        }
+
+        private func startTimerIfNeeded() {
+            guard smoothTimer == nil else { return }
+            let timer = Timer(timeInterval: 1.0 / 120.0, repeats: true) { [weak self] _ in
+                // Scheduled on the main run loop, so this is the main actor.
+                MainActor.assumeIsolated {
+                    self?.stepSmoothing()
+                }
+            }
+            RunLoop.main.add(timer, forMode: .common)
+            smoothTimer = timer
+        }
+
+        private func stepSmoothing() {
+            guard let pager, let scrollView = pager.scrollView,
+                  scrollView.window != nil else {
+                stopSmoothing()
+                return
+            }
+            let clip = scrollView.contentView
+            let now = CACurrentMediaTime()
+            let dt = min(1.0 / 30.0, max(1.0 / 240.0, now - lastTick))
+            lastTick = now
+
+            let origin = clip.bounds.origin
+            let remaining = targetY - origin.y
+            if abs(remaining) < 0.25 {
+                if origin.y != targetY {
+                    clip.scroll(to: NSPoint(x: origin.x, y: targetY))
+                    scrollView.reflectScrolledClipView(clip)
+                }
+                stopSmoothing()
+                return
+            }
+
+            // Exponential approach: critically damped feel without overshoot.
+            let factor = 1 - exp(-dt / 0.085)
+            let nextY = origin.y + remaining * factor
+            clip.scroll(to: NSPoint(x: origin.x, y: nextY))
+            scrollView.reflectScrolledClipView(clip)
+        }
+
+        private func stopSmoothing() {
+            smoothTimer?.invalidate()
+            smoothTimer = nil
+            isSmoothing = false
         }
     }
 }

@@ -288,12 +288,20 @@ Error handling:
 
 - Single click selects immediately. Do not use SwiftUI single/double tap
   disambiguation; `PhotoClickCatcher` is deliberate.
+- The grid stays mounted underneath the inline viewer (`opacity`/hit-testing
+  gated, not removed from the hierarchy). Removing `LibraryGridView` destroys the
+  AppKit `NSScrollView` and resets the list to the top when Esc closes the viewer.
 - Arrow keys move the single selection (←/→ one item, ↑/↓ one grid row) and scroll
   the selected item into view. Page Up/Down scroll the grid by 90% of the viewport
   without changing selection. `LibraryGridView` installs a `KeyDownMonitor` behind
   the grid and skips when a text field, control, or sidebar table is first responder.
   `ClickView` becomes first responder on mouse down so keys work right after clicking
   a photo. `GridScrollViewReader` captures the AppKit scroll view for page scrolling.
+- Discrete mouse-wheel scrolling in the grid is damped by `GridScrollViewReader`'s
+  local scroll monitor (exponential ease-out, no overshoot). Precise trackpad events
+  and their momentum must fall through to AppKit untouched; do not consume them.
+  Only events whose hit-test lands inside the grid's scroll view may be consumed,
+  so sidebar, inspector, viewer, and filmstrip scrolling keep native behavior.
 - Selected cells use only a blue border. No top-left checkmark.
 - No bottom selection bar; export/delete/album actions are in the toolbar or context
   menu.

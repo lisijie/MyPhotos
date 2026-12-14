@@ -78,13 +78,21 @@ struct MainLibraryView: View {
         } detail: {
             HStack(spacing: 0) {
                 ZStack {
+                    if model.showPeopleGallery {
+                        PeopleGalleryView()
+                    } else {
+                        // Keep the grid mounted while the inline viewer is open.
+                        // Removing it from the hierarchy destroys the underlying
+                        // NSScrollView and resets the list to the top on Esc.
+                        LibraryGridView()
+                            .opacity(model.isViewerOpen ? 0 : 1)
+                            .allowsHitTesting(!model.isViewerOpen)
+                            .accessibilityHidden(model.isViewerOpen)
+                    }
+
                     if model.isViewerOpen {
                         ViewerWindowView()
                             .transition(.opacity)
-                    } else if model.showPeopleGallery {
-                        PeopleGalleryView()
-                    } else {
-                        LibraryGridView()
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
