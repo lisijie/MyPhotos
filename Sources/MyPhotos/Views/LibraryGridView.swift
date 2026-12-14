@@ -4,6 +4,7 @@ import MyPhotosCore
 
 struct LibraryGridView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.colorScheme) private var colorScheme
 
     @State private var scrollPager = GridScrollPager()
 
@@ -56,7 +57,7 @@ struct LibraryGridView: View {
                     )
                 }
             }
-            .background(AppTheme.windowBackground)
+            .background(AppTheme.contentBackground(for: colorScheme))
             .animation(.easeOut(duration: 0.18), value: model.zoom)
         }
     }

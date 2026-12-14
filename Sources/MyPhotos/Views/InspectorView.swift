@@ -4,6 +4,7 @@ import MyPhotosCore
 
 struct PeopleGalleryView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.colorScheme) private var colorScheme
     @State private var isRefreshing = false
 
     private let columns = [GridItem(.adaptive(minimum: 138, maximum: 180), spacing: 22)]
@@ -44,7 +45,7 @@ struct PeopleGalleryView: View {
                 }
             }
         }
-        .background(AppTheme.windowBackground)
+        .background(AppTheme.contentBackground(for: colorScheme))
         .task {
             guard model.people.isEmpty else { return }
             isRefreshing = true

@@ -3,7 +3,6 @@ import MyPhotosCore
 
 struct SidebarView: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         List(selection: selectionBinding) {
@@ -139,11 +138,7 @@ struct SidebarView: View {
     }
 
     private var sidebarBackground: some View {
-        sidebarTint.opacity(0.94)
-    }
-
-    private var sidebarTint: Color {
-        AppTheme.chromeTint(for: colorScheme)
+        SidebarGlassBackground()
     }
 }
 

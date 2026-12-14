@@ -25,7 +25,13 @@ struct RootView: View {
             }
         }
         .frame(minWidth: 1000, minHeight: 640)
-        .background(AppTheme.windowBackground)
+        .background {
+            // Keep the window transparent once the library is ready so the
+            // sidebar's behind-window vibrancy can reach the desktop.
+            if model.sessionState != .ready {
+                AppTheme.windowBackground
+            }
+        }
         .tint(AppTheme.accent)
         .animation(.easeInOut(duration: 0.25), value: model.sessionState)
         .alert(
@@ -104,7 +110,12 @@ struct MainLibraryView: View {
                         .transition(.move(edge: .trailing))
                 }
             }
-            .background(AppTheme.windowBackground)
+            // The scroll view extends under the transparent toolbar; clip the
+            // scrolling content to the safe area while the background below
+            // still paints behind the titlebar.
+            .clipped()
+            .background(AppTheme.contentBackground(for: colorScheme)
+                .ignoresSafeArea(.container, edges: .top))
             .animation(.easeInOut(duration: 0.18),
                        value: model.inspectorVisible && !model.isViewerOpen)
         }
@@ -112,8 +123,7 @@ struct MainLibraryView: View {
         .onPreferenceChange(SidebarWidthPreferenceKey.self) { width in
             if width > 0 { sidebarWidth = width }
         }
-        .toolbarBackground(AppTheme.chromeTint(for: colorScheme), for: .windowToolbar)
-        .toolbarBackground(.visible, for: .windowToolbar)
+        .toolbarBackground(.hidden, for: .windowToolbar)
         .toolbar {
             ToolbarItem(placement: .navigation) {
                 HStack(spacing: 2) {
@@ -276,6 +286,7 @@ struct MainLibraryView: View {
                 .allowsHitTesting(false)
         }
         .background(ScrollChromeConfigurator())
+        .background(WindowVibrancyConfigurator())
         .onChange(of: model.isViewerOpen) { _, isOpen in
             updateSidebarVisibilityForViewer(isOpen: isOpen, enteringFullScreen: false)
         }

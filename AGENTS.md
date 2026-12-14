@@ -86,7 +86,9 @@ direct `swift` invocations.
 | `Sources/MyPhotos/Views/ViewerWindowView.swift` | Inline viewer, zoom/pan, filmstrip, metadata side panel, AppKit video player. |
 | `Sources/MyPhotos/Views/InspectorView.swift` | Right-side metadata panel, embedded in the detail `HStack`. |
 | `Sources/MyPhotos/Views/AddToAlbumSheet.swift` | Existing-album picker + create-album flow. |
-| `Sources/MyPhotos/Components/AppTheme.swift` | Theme colors, `RemoteThumbnail`, placeholders, shared chrome tint. |
+| `Sources/MyPhotos/Components/AppTheme.swift` | Theme colors, dark canvas, sidebar glass tokens, `RemoteThumbnail`, placeholders. |
+| `Sources/MyPhotos/Components/SidebarGlassBackground.swift` | Behind-window `.sidebar` vibrancy plus tint/washes for the left column. |
+| `Sources/MyPhotos/Components/WindowVibrancyConfigurator.swift` | Makes the window non-opaque/clear with a transparent titlebar for sidebar vibrancy and login/library content under the titlebar. |
 | `Sources/MyPhotos/Components/ScrollChromeConfigurator.swift` | Forces overlay scrollers on AppKit-backed SwiftUI scroll views. |
 | `Sources/MyPhotosCore/API/SynologyService.swift` | Login, entry probing, shared-space APIs, album mutations, downloads. |
 | `Sources/MyPhotosCore/Services/ThumbnailStore.swift` | Two-level image cache, request coalescing, network gate, failure backoff. |
@@ -224,18 +226,34 @@ Error handling:
 ### Window chrome
 
 - `MainLibraryView` is a `NavigationSplitView` with the app's sidebar.
-- The window toolbar is a **single continuous surface** in full-screen and windowed
-  mode. It uses `AppTheme.chromeTint(for:)`; dark mode is `#3D3D3D`.
+- The window uses DeepSeek Harness-style vibrancy chrome: the sidebar is translucent
+  glass over desktop vibrancy, while the detail canvas is opaque and dark. The dark
+  detail canvas is `#151517` (`AppTheme.contentBackground` / `darkCanvas`).
+- `WindowVibrancyConfigurator` makes the `NSWindow` non-opaque with a clear
+  background and transparent titlebar; the SwiftUI toolbar background is hidden
+  (`.toolbarBackground(.hidden, for: .windowToolbar)`). This lets the sidebar glass
+  show behind the titlebar/traffic lights on the left, while the detail background
+  extends under the titlebar on the right via `.ignoresSafeArea(.container, edges: .top)`.
+  Do not re-add a visible toolbar background, an opaque root background, or an
+  opaque window background: any of them blocks the behind-window vibrancy.
+- The detail scroll views extend under the transparent toolbar (the safe area top
+  is the toolbar height), so the detail `HStack` is `.clipped()` **before** the
+  background modifier. This keeps scrolling photos/grid content from bleeding into
+  the titlebar while the background still paints behind it. Do not remove that
+  clip; retest scrolling after any toolbar/titlebar change.
+- `LoginView` also applies `WindowVibrancyConfigurator`, hides the toolbar
+  background and declares an empty `.toolbar { }` so the hero/form content extends
+  under the titlebar and no lighter system titlebar material remains. Keep that
+  combination when changing the login layout.
+- The sidebar background is `SidebarGlassBackground` (`.sidebar` NSVisualEffectView
+  with `.behindWindow`, a translucent tint, and subtle top/bottom washes). The
+  footer uses the same background. Do not replace it with an opaque fill or plain
+  `.thinMaterial`.
 - The inspector is **inside the detail `HStack`** (fixed 322 pt), not SwiftUI
   `.inspector`. The system inspector column caused a vertical divider through the
   toolbar and a mismatched material. Do not reintroduce `.inspector`.
 - A 1 px black divider (`Color.black.opacity(0.78)` dark / `0.12` light) spans the
   window below the toolbar. It is an overlay on `MainLibraryView`.
-- Sidebar is opaque-ish: `chromeTint` at 94% over the window background, and it
-  extends into the full-screen titlebar area. This is what keeps the three toolbar
-  segments the same color in full-screen + inspector.
-- Sidebar and footer use the same background. Do not go back to plain
-  `.thinMaterial` without checking full-screen inspector colors.
 - Scrollbars are forced to overlay style by `ScrollChromeConfigurator`; preserve
   the Photos-like floating rounded thumb.
 - Double-clicking a non-interactive toolbar/titlebar background calls
@@ -266,7 +284,7 @@ Error handling:
   `AppModel.select` closes the viewer (also covers history/person navigation);
   rows additionally use `dismissViewerOnTap` because `List` does not write the
   selection binding when the already-selected row is clicked.
-- Viewer background is `AppTheme.windowBackground`; the viewer forces dark color
+- Viewer background is `AppTheme.darkCanvas`; the viewer forces dark color
   scheme locally so the rest of the window/sidebar does not change.
 - Viewer photos render through `HDRPhotoView` (an `NSImageView` with
   `preferredImageDynamicRange = .high`), not `Image(nsImage:)`. SwiftUI
@@ -302,6 +320,8 @@ Error handling:
   and their momentum must fall through to AppKit untouched; do not consume them.
   Only events whose hit-test lands inside the grid's scroll view may be consumed,
   so sidebar, inspector, viewer, and filmstrip scrolling keep native behavior.
+- Pinned year/month section bars use `AppTheme.sectionHeaderTint`; dark mode is a
+  step above the `#151517` canvas rather than the old lighter material tint.
 - Selected cells use only a blue border. No top-left checkmark.
 - No bottom selection bar; export/delete/album actions are in the toolbar or context
   menu.

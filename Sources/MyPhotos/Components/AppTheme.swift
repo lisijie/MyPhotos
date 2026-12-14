@@ -16,11 +16,50 @@ enum AppTheme {
     static let windowBackground = Color(nsColor: .windowBackgroundColor)
     static let sidebarBackground = Color(nsColor: .underPageBackgroundColor)
 
-    /// Unified surface for the window chrome: sidebar, toolbar and inspector.
-    static func chromeTint(for colorScheme: ColorScheme) -> Color {
+    /// Opaque canvas behind the library grid, viewer and inspector. The dark
+    /// value matches the DeepSeek Harness main panel (#151517), while the
+    /// sidebar stays translucent over window vibrancy.
+    static let darkCanvas = Color(red: 21.0 / 255.0, green: 21.0 / 255.0, blue: 23.0 / 255.0)
+
+    static func contentBackground(for colorScheme: ColorScheme) -> Color {
         colorScheme == .dark
-            ? Color(red: 61.0 / 255.0, green: 61.0 / 255.0, blue: 60.0 / 255.0)
-            : Color(nsColor: .windowBackgroundColor)
+            ? darkCanvas
+            : Color(red: 242.0 / 255.0, green: 242.0 / 255.0, blue: 244.0 / 255.0)
+    }
+
+    /// Unified surface for the window chrome: toolbar and inspector. In dark
+    /// mode it matches the darker right-hand canvas.
+    static func chromeTint(for colorScheme: ColorScheme) -> Color {
+        contentBackground(for: colorScheme)
+    }
+
+    /// Foreground tint over `.sidebar` vibrancy, mirroring DSH's dark macOS
+    /// sidebar (50% of the #1B1B1C fill). Every layer stays transparent so the
+    /// window vibrancy can show through.
+    static func sidebarGlassTint(for colorScheme: ColorScheme) -> Color {
+        colorScheme == .dark
+            ? Color(red: 27.0 / 255.0, green: 27.0 / 255.0, blue: 28.0 / 255.0).opacity(0.5)
+            : Color(red: 249.0 / 255.0, green: 250.0 / 255.0, blue: 251.0 / 255.0).opacity(0.4)
+    }
+
+    static func sidebarWashTop(for colorScheme: ColorScheme) -> Color {
+        let alpha: Double = colorScheme == .dark ? 0.08 : 0.10
+        return Color(red: 122.0 / 255.0, green: 155.0 / 255.0, blue: 240.0 / 255.0)
+            .opacity(alpha)
+    }
+
+    static func sidebarWashBottom(for colorScheme: ColorScheme) -> Color {
+        let alpha: Double = colorScheme == .dark ? 0.07 : 0.09
+        return Color(red: 143.0 / 255.0, green: 137.0 / 255.0, blue: 184.0 / 255.0)
+            .opacity(alpha)
+    }
+
+    /// Tint for the pinned year/month section bars. The dark value is a step
+    /// above the #151517 canvas instead of the old ~#2C2C2D material tint.
+    static func sectionHeaderTint(for colorScheme: ColorScheme) -> Color {
+        colorScheme == .dark
+            ? Color(red: 32.0 / 255.0, green: 32.0 / 255.0, blue: 34.0 / 255.0).opacity(0.85)
+            : Color(nsColor: .windowBackgroundColor).opacity(0.55)
     }
     static let accent = Color(hex: 0x0A84FF)
     static let brandGradient = LinearGradient(
@@ -162,6 +201,8 @@ struct RemoteThumbnail: View {
 
 struct GridSectionHeader: View {
     let section: DateSection
+    @Environment(\.colorScheme) private var colorScheme
+
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(section.title)
@@ -177,7 +218,7 @@ struct GridSectionHeader: View {
         .background {
             ZStack {
                 Rectangle().fill(.regularMaterial)
-                Rectangle().fill(AppTheme.windowBackground.opacity(0.55))
+                Rectangle().fill(AppTheme.sectionHeaderTint(for: colorScheme))
             }
         }
     }

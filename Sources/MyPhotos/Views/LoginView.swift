@@ -19,6 +19,7 @@ enum LoginArtwork {
 
 struct LoginView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.colorScheme) private var colorScheme
 
     @State private var server = ""
     @State private var username = ""
@@ -41,8 +42,14 @@ struct LoginView: View {
             formPanel
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .background(AppTheme.windowBackground)
+        .background(AppTheme.contentBackground(for: colorScheme).ignoresSafeArea())
         .ignoresSafeArea()
+        // Keep the titlebar transparent and let the hero/form content reach the
+        // top edge, matching the main window's chrome. Without the (empty)
+        // toolbar the window keeps the lighter system titlebar material.
+        .toolbarBackground(.hidden, for: .windowToolbar)
+        .toolbar { }
+        .background(WindowVibrancyConfigurator())
         .onAppear(perform: prefill)
     }
 
