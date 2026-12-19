@@ -356,6 +356,10 @@ Error handling:
   the grid and skips when a text field, control, or sidebar table is first responder.
   `ClickView` becomes first responder on mouse down so keys work right after clicking
   a photo. `GridScrollViewReader` captures the AppKit scroll view for page scrolling.
+- Forward Delete (keyCode 117; the Del key or Fn-Delete on compact keyboards)
+  opens the same delete confirmation as `⌘⌫` in both the grid and the inline
+  viewer. Keep this in `KeyDownMonitor`, not as a bare menu shortcut, so Delete
+  still edits text while the search field or another text control has focus.
 - Discrete mouse-wheel scrolling in the grid is damped by `GridScrollViewReader`'s
   local scroll monitor (exponential ease-out, no overshoot). Precise trackpad events
   and their momentum must fall through to AppKit untouched; do not consume them.

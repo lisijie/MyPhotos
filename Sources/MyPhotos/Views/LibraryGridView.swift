@@ -76,6 +76,14 @@ struct LibraryGridView: View {
               !isTextOrSidebarResponder(event.window?.firstResponder)
         else { return false }
 
+        // Forward Delete (the full-size keyboard's Del key, or Fn-Delete on
+        // compact keyboards). It uses the same confirmation flow as ⌘⌫.
+        if event.keyCode == 117 {
+            guard !model.selection.isEmpty else { return false }
+            model.requestDeleteSelection()
+            return true
+        }
+
         switch event.keyCode {
         case 116:                                  // page up
             scrollPager.page(up: true)

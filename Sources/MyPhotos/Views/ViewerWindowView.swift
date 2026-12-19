@@ -73,6 +73,11 @@ struct ViewerWindowView: View {
         .background(
             KeyDownMonitor { event in
                 if event.modifierFlags.contains(.command) { return false }
+                if event.keyCode == 117,
+                   event.modifierFlags.intersection([.option, .control, .shift]).isEmpty {
+                    model.requestDeleteSelection()
+                    return true
+                }
                 switch event.keyCode {
                 case 123:
                     model.viewerPrevious()
