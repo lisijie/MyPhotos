@@ -7,7 +7,7 @@ SwiftUI · 界面参考 macOS 照片 App · 直接以共享空间为图库</p>
 
 <p align="center"><img src="docs/screenshots/timeline.png" alt="时间线" /></p>
 
-<p align="center"><img src="docs/screenshots/folder.png" width="900" alt="左侧文件夹树与递归照片列表" /></p>
+<p align="center"><img src="docs/screenshots/folder.png" width="900" alt="左侧文件夹树与文件夹照片列表" /></p>
 
 MyPhotos 是一个非官方的群晖 NAS 照片客户端。它直接连接 DSM 上的
 Synology Photos Web API，在 Mac 上提供接近系统「照片」App 的浏览、查看与
@@ -29,7 +29,7 @@ Synology Photos Web API，在 Mac 上提供接近系统「照片」App 的浏览
 
 ### 图库浏览（照片来自共享空间）
 - **所有照片**：启动即进入共享空间时间线，按年 / 月 / 日分组，滚动加载更多。NAS 未返回真实总数时，顶部不显示数量。
-- **文件夹**：左侧显示文件夹树，默认只展开一级文件夹；箭头可展开/收起子目录。点击任意文件夹时，主区域递归列出该文件夹及所有子文件夹中的照片；再次点击当前文件夹会重新载入。
+- **文件夹**：左侧显示文件夹树，默认只展开一级文件夹；箭头可展开/收起子目录。点击文件夹时，主区域只加载并显示该目录的直接子目录和本目录照片（不递归）；点击子文件夹继续进入下一层，滚动到底再加载本目录的下一页照片。再次点击当前文件夹会重新载入。
 - **相册**：恢复左侧相册入口，列出当前 DSM 账号可访问的相册；打开后显示相册条目。Synology Photos 1.9.1 没有共享空间相册接口，因此相册来自账号可访问的相册。
 - **人物**：读取共享空间的人脸识别结果并加载人物封面缩略图（演示模式使用彩色姓名头像）。
 - **收藏、最近添加**、**视频 / 照片 / 实况照片** 媒体类型筛选。
@@ -101,6 +101,7 @@ Synology Photos Web API，在 Mac 上提供接近系统「照片」App 的浏览
 - 同一张图的并发请求会合并；磁盘命中时刷新访问时间，供 LRU 清理使用。
 - 加载失败采用指数退避（5 秒起，最长 60 秒）；任一张缩略图请求成功后立即清空失败记录。查看器加载失败会显示错误与「重试」，App 重新激活时也会自动重试。
 - 断网恢复后重新激活 App 会自动重试失败的图片。缩略图/原图请求遇到登录会话失效会自动重新登录；只有需要重新输入密码或 OTP 时才会回到登录界面。
+- 群晖重启后旧会话可能被 Photos 文件夹接口报成 803；这类请求会自动重新登录并重试一次。重登后仍返回 803 时按文件夹权限不足提示。
 - 设置页显示缩略图 + 原图的总缓存占用，可手动刷新大小或清除。
 - 注意：时间线、文件夹和相册的**条目列表 API 结果暂未缓存**；图片缓存不改变这些列表请求的耗时。
 
@@ -204,27 +205,35 @@ swift scripts/make_icon.swift
 - 相册写入：`SYNO.Foto.Browse.NormalAlbum` 的 `add_item` / `delete_item` / `create`；
   相册改名/删除使用 `SYNO.Foto.Browse.Album` 的 `set_name` / `delete`；相册列表来自
   `SYNO.Foto.Browse.Album`。
-- 图片：`SYNO.FotoTeam.Thumbnail`（`sm`/`m`/`xl`）；原图：
+- 相册条目：与 Photos 网页版一致，直接请求 `SYNO.Foto.Browse.Item` v7 `list`，
+  使用 `album_id`、`sort_by`、`sort_direction`，不再试探共享空间或 `id` 别名。
+- 缩略图：Photos 网页版路由 `/synofoto/api/v2/{t|p}/Thumbnail/get`（`id` 用 unit ID，
+  `type`/`size`/`cache_key` 按网页版做 JSON 字符串编码）；原图：
   `SYNO.FotoTeam.Download`，若返回 ZIP 会自动解包。
 - 视频：`SYNO.FotoTeam.Streaming`；失败时回退 `SYNO.FotoTeam.Download`。
-- 会话过期（错误码 106/107/119）会自动重新登录并重试一次。
+- 会话过期（错误码 106/107/119）会自动重新登录并重试一次。共享空间文件夹接口在 NAS 重启后也可能用 803 表示旧会话失效；同样会重新登录并重试一次，若重登后仍是 803 则提示文件夹访问权限不足。
 
 接口实现参考了社区整理的非官方文档：
 
 - [arran4/SynologyPhotosAPI](https://github.com/arran4/SynologyPhotosAPI)
 - [N4S4/synology-api](https://github.com/N4S4/synology-api)
 
+完整的接口、参数和功能触发时机见 [docs/API.md](docs/API.md)。
+
 ## 测试
 
-`Tests/MyPhotosCoreTests` 包含 50 个 XCTest，覆盖：
+`Tests/MyPhotosCoreTests` 包含 58 个 XCTest，覆盖：
 
 - `PhotoItem` / 文件夹 / 人物 / EXIF / GPS 的容错 JSON 解码；
 - 按年、月、日分组及中文标题；
 - 演示图库的分页、文件夹、人物、收藏、搜索、视频与缩略图；
 - 服务器地址规范化；
 - 基于 `URLProtocol` 的模拟 NAS HTTP 测试：登录参数、入口回退、
-  OTP、错误密码、会话过期重登、缩略图/原图请求、收藏接口、删除项目、
+  OTP、错误密码、会话过期重登、NAS 重启后的 803 重登与持续 803 权限提示、相册条目参数、缩略图/原图请求、收藏接口、删除项目、
   相册新建/添加/移出/重命名/删除。
+
+`Tests/MyPhotosAppTests` 包含 2 个 XCTest，覆盖 AppModel 点击文件夹时只读取
+该目录的直接子目录与本目录照片，以及切换菜单时清空旧列表、重复点击当前菜单重新加载。
 
 > 已在真实 NAS（Synology Photos 1.9.1）上完成主要浏览、缓存、查看器和相册接口联调；
 > 不同 DSM 版本、账号权限和证书配置仍可能需要适配。建议真机验证：登录 + 两步验证、
@@ -270,7 +279,8 @@ Sources/
     Components/                   # 主题、缩略图、元数据、搜索框
 Resources/
   Info.plist, AppIcon.icns
-Tests/MyPhotosCoreTests/        # 50 个单元/HTTP 测试
+Tests/MyPhotosCoreTests/        # 58 个单元/HTTP 测试
+Tests/MyPhotosAppTests/         # 2 个 AppModel 回归测试
 scripts/
   build_app.sh                    # 构建并组装 .app
   make_icon.swift                 # 生成 AppIcon.icns

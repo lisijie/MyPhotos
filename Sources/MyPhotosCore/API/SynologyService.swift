@@ -37,7 +37,7 @@ public actor SynologyService: PhotoLibraryService {
     private var synoToken: String?
     private var loginTask: Task<Void, Error>?
     private var favoriteCache: [PhotoSpace: Set<Int>] = [:]
-    private var albumItemCounts: [Int: Int] = [:]
+    private var webThumbnailRouteUnavailable = false
 
     // MARK: - Init
 
@@ -287,47 +287,22 @@ public actor SynologyService: PhotoLibraryService {
                 params: [:], offset: offset, limit: limit
             )
         case .album(let id, _):
-            // Album metadata is available through Browse.Album, but the item
-            // endpoint differs by DSM build and often ignores unknown keys and
-            // returns the whole library. Validate the response against the
-            // album's item_count before accepting it.
-            let expected = albumItemCounts[id]
-            let variants: [(api: String, space: PhotoSpace, params: [String: String])] = [
-                ("SYNO.Foto.Browse.Item", .personal, ["album_id": String(id)]),
-                ("SYNO.FotoTeam.Browse.Item", .team, ["album_id": String(id)]),
-                ("SYNO.Foto.Browse.Item", .personal, ["id": String(id)]),
-                ("SYNO.FotoTeam.Browse.Item", .team, ["id": String(id)]),
-                ("SYNO.Foto.Browse.Item", .personal,
-                 ["album_id": String(id), "sort_by": "filename", "sort_direction": "desc"]),
-                ("SYNO.Foto.Browse.Item", .personal,
-                 ["id": String(id), "sort_by": "filename", "sort_direction": "desc"]),
-            ]
-            var lastError: Error?
-            for variant in variants {
-                do {
-                    let page = try await listPage(
-                        api: variant.api, space: variant.space,
-                        params: variant.params, offset: offset, limit: limit
-                    )
-                    let returned = page.total ?? page.items.count
-                    let matches: Bool
-                    if let expected {
-                        matches = expected == 0
-                            ? page.items.isEmpty
-                            : (returned == expected && !page.items.isEmpty)
-                    } else {
-                        matches = !page.items.isEmpty
-                    }
-                    if matches { return page }
-                } catch {
-                    lastError = error
-                }
-            }
-            if let expected, expected > 0 {
-                throw PhotoLibraryError.unsupported("当前 NAS 的相册条目接口不可用（相册 \(id) 期望 \(expected) 项）")
-            }
-            if let lastError { throw lastError }
-            return ItemPage(items: [], total: 0, hasMore: false, offset: offset)
+            // The Photos web client lists album items exclusively through the
+            // personal-space Browse.Item API, passing the album id and the
+            // default sort. Do not probe team-space or `id` aliases.
+            //
+            // Its request body JSON-encodes every parameter value, so the
+            // string sort values are sent quoted (numeric ids are not).
+            return try await listPage(
+                api: "SYNO.Foto.Browse.Item", space: .personal,
+                params: [
+                    "album_id": String(id),
+                    "sort_by": "\"takentime\"",
+                    "sort_direction": "\"asc\"",
+                ],
+                offset: offset, limit: limit,
+                additionalJSON: Self.albumAdditionalJSON
+            )
         case .folder(let id, _, let space):
             return try await listPage(
                 api: "\(space.apiPrefix).Browse.Item", space: space,
@@ -363,9 +338,7 @@ public actor SynologyService: PhotoLibraryService {
             api: "SYNO.Foto.Browse.Album", method: "list",
             params: ["version": "5", "offset": "0", "limit": "500"]
         )
-        let albums = payload.list ?? []
-        for album in albums { albumItemCounts[album.id] = album.itemCount }
-        return albums
+        return payload.list ?? []
     }
 
     public func addItemsToAlbum(_ albumID: Int, items: [PhotoItem]) async throws {
@@ -657,12 +630,13 @@ public actor SynologyService: PhotoLibraryService {
     // MARK: - Item listing helpers
 
     private func listPage(api: String, space: PhotoSpace, params: [String: String],
-                          offset: Int, limit: Int) async throws -> ItemPage {
+                          offset: Int, limit: Int,
+                          additionalJSON: String? = nil) async throws -> ItemPage {
         var params = params
         params["version"] = "7"
         params["offset"] = String(offset)
         params["limit"] = String(limit)
-        params["additional"] = Self.additionalJSON
+        params["additional"] = additionalJSON ?? Self.additionalJSON
         let payload: ItemListPayload
         do {
             payload = try await apiData(api: api, method: "list", params: params)
@@ -700,32 +674,15 @@ public actor SynologyService: PhotoLibraryService {
     }
 
     private func recentlyAddedPage(space: PhotoSpace, offset: Int, limit: Int) async throws -> ItemPage {
-        do {
-            let payload: ItemListPayload = try await apiData(
-                api: "\(space.apiPrefix).Browse.RecentlyAdded", method: "list",
-                params: ["version": "6", "offset": String(offset), "limit": String(limit),
-                         "additional": Self.additionalJSON]
-            )
-            let items = decorate(payload.list ?? [], space: space)
-            let total = payload.total ?? payload.count
-            let hasMore = total.map { offset + items.count < $0 } ?? (items.count >= limit)
-            return ItemPage(items: items, total: total, hasMore: hasMore, offset: offset)
-        } catch {
-            // Older NAS versions expose no usable Recently Added endpoint; use
-            // the timeline ordered by index time instead.
-            let all = try await listPage(
-                api: "\(space.apiPrefix).Browse.Item", space: space,
-                params: [:], offset: 0, limit: 500
-            )
-            let sorted = all.items.sorted {
-                ($0.indexedTime ?? $0.time) > ($1.indexedTime ?? $1.time)
-            }
-            let start = min(offset, sorted.count)
-            let end = min(sorted.count, start + limit)
-            let slice = Array(sorted[start..<end])
-            return ItemPage(items: slice, total: sorted.count,
-                            hasMore: end < sorted.count, offset: offset)
-        }
+        let payload: ItemListPayload = try await apiData(
+            api: "\(space.apiPrefix).Browse.RecentlyAdded", method: "list",
+            params: ["version": "6", "offset": String(offset), "limit": String(limit),
+                     "additional": Self.additionalJSON]
+        )
+        let items = decorate(payload.list ?? [], space: space)
+        let total = payload.total ?? payload.count
+        let hasMore = total.map { offset + items.count < $0 } ?? (items.count >= limit)
+        return ItemPage(items: items, total: total, hasMore: hasMore, offset: offset)
     }
 
     private func decorate(_ items: [PhotoItem], space: PhotoSpace) -> [PhotoItem] {
@@ -742,13 +699,59 @@ public actor SynologyService: PhotoLibraryService {
     public func thumbnailData(for item: PhotoItem, size: ThumbnailSize) async throws -> Data {
         do {
             return try await thumbnailDataOnce(for: item, size: size)
-        } catch let error as DSMServerError where error.isAuthenticationExpired {
+        } catch let error as DSMServerError where error.canRetryAfterReauthentication {
             try await refreshSessionOrNotify()
             return try await thumbnailDataOnce(for: item, size: size)
         }
     }
 
     private func thumbnailDataOnce(for item: PhotoItem, size: ThumbnailSize) async throws -> Data {
+        try await ensureLoggedIn()
+        guard sid != nil else { throw SynologyAuthError.notConnected }
+
+        // The Photos web client fetches thumbnails through its own
+        // `/synofoto/api/v2/{p|t}/Thumbnail/get` route, which takes the unit
+        // id and JSON-encoded query values directly (no album id or `_sid`).
+        // A Shared Space album item comes back from the album API with
+        // `owner_user_id == 0`, even though its bytes are in the team space,
+        // so use that to pick the `t` prefix before trying the other prefix.
+        var webError: Error?
+        if !webThumbnailRouteUnavailable {
+            let preferred: PhotoSpace = item.ownerUserID == 0 ? .team : item.space
+            let spaces: [PhotoSpace] = preferred == .team ? [.team, .personal] : [.personal, .team]
+            for space in spaces {
+                let api = "\(space.apiPrefix).Thumbnail"
+                guard let url = webThumbnailURL(for: item, size: size, space: space) else {
+                    webError = PhotoLibraryError.invalidResponse
+                    continue
+                }
+                do {
+                    let data = try await getData(url: url, api: api)
+                    if Self.looksLikeImage(data) { return data }
+                    webError = PhotoLibraryError.invalidResponse
+                } catch let error as DSMServerError where error.canRetryAfterReauthentication {
+                    throw error
+                } catch {
+                    webError = error
+                }
+            }
+        }
+
+        // Fall back to the pre-existing entry.cgi request for older DSM /
+        // Synology Photos builds. Remember a working legacy fallback so we do
+        // not pay the failed web-route attempt for every thumbnail.
+        do {
+            let data = try await legacyThumbnailData(for: item, size: size)
+            webThumbnailRouteUnavailable = true
+            return data
+        } catch let error as DSMServerError where error.canRetryAfterReauthentication {
+            throw error
+        } catch {
+            throw webError ?? error
+        }
+    }
+
+    private func legacyThumbnailData(for item: PhotoItem, size: ThumbnailSize) async throws -> Data {
         try await ensureLoggedIn()
         guard let sid else { throw SynologyAuthError.notConnected }
         // Album items are sometimes returned by the personal album API even
@@ -779,7 +782,7 @@ public actor SynologyService: PhotoLibraryService {
                     let data = try await getData(url: url, api: api)
                     if Self.looksLikeImage(data) { return data }
                     lastError = PhotoLibraryError.invalidResponse
-                } catch let error as DSMServerError where error.isAuthenticationExpired {
+                } catch let error as DSMServerError where error.canRetryAfterReauthentication {
                     throw error
                 } catch {
                     lastError = error
@@ -789,10 +792,51 @@ public actor SynologyService: PhotoLibraryService {
         throw lastError
     }
 
+    private func webThumbnailURL(for item: PhotoItem, size: ThumbnailSize,
+                                 space: PhotoSpace) -> URL? {
+        let side = space == .team ? "t" : "p"
+        let endpoint = baseURL
+            .appendingPathComponent("synofoto")
+            .appendingPathComponent("api")
+            .appendingPathComponent("v2")
+            .appendingPathComponent(side)
+            .appendingPathComponent("Thumbnail")
+            .appendingPathComponent("get")
+        var components = URLComponents(url: endpoint, resolvingAgainstBaseURL: false)
+        var items = [
+            URLQueryItem(name: "id", value: String(item.unitID)),
+            URLQueryItem(name: "type", value: Self.jsonQuotedString("unit")),
+            URLQueryItem(name: "size", value: Self.jsonQuotedString(size.apiValue)),
+        ]
+        if let cacheKey = item.cacheKey {
+            items.append(URLQueryItem(name: "cache_key",
+                                      value: Self.jsonQuotedString(cacheKey)))
+        }
+        if let synoToken {
+            items.append(URLQueryItem(name: "SynoToken", value: synoToken))
+        }
+        components?.queryItems = items
+        return components?.url
+    }
+
+    /// The web client JSON-encodes string query values (quotes included);
+    /// numbers such as `id` and `album_id` are left unquoted.
+    private static func jsonQuotedString(_ value: String) -> String {
+        guard let data = try? JSONSerialization.data(withJSONObject: value,
+                                                     options: [.fragmentsAllowed]),
+              let quoted = String(data: data, encoding: .utf8) else {
+            let escaped = value
+                .replacingOccurrences(of: "\\", with: "\\\\")
+                .replacingOccurrences(of: "\"", with: "\\\"")
+            return "\"\(escaped)\""
+        }
+        return quoted
+    }
+
     public func originalData(for item: PhotoItem) async throws -> Data {
         do {
             return try await originalDataOnce(for: item)
-        } catch let error as DSMServerError where error.isAuthenticationExpired {
+        } catch let error as DSMServerError where error.canRetryAfterReauthentication {
             try await refreshSessionOrNotify()
             return try await originalDataOnce(for: item)
         }
@@ -979,9 +1023,11 @@ public actor SynologyService: PhotoLibraryService {
         try await authenticate()
     }
 
-    /// Re-login after an expired session. If the login cannot proceed without
-    /// the user (bad password, OTP, disabled account), ask the app to show the
-    /// login screen instead of leaving every image request silently failing.
+    /// Re-login after an expired session (including the 803 that Synology
+    /// Photos can return for a stale Shared Space folder request). If the
+    /// login cannot proceed without the user (bad password, OTP, disabled
+    /// account), ask the app to show the login screen instead of leaving every
+    /// request silently failing.
     private func refreshSessionOrNotify() async throws {
         do {
             try await ensureFreshSession()
@@ -1033,7 +1079,7 @@ public actor SynologyService: PhotoLibraryService {
         }
 
         let code = envelope.error?.code ?? -1
-        if retryAuth, [106, 107, 119].contains(code) {
+        if retryAuth, DSMServerError(code: code, api: api).canRetryAfterReauthentication {
             try await refreshSessionOrNotify()
             return try await apiData(api: api, method: method, params: params, retryAuth: false)
         }
@@ -1076,14 +1122,14 @@ public actor SynologyService: PhotoLibraryService {
                 throw PhotoLibraryError.invalidResponse
             }
             let code = envelope.error?.code ?? -1
-            if retryAuth, [106, 107, 119].contains(code) {
+            if retryAuth, DSMServerError(code: code, api: api).canRetryAfterReauthentication {
                 try await refreshSessionOrNotify()
                 return try await apiDataGET(api: api, method: method,
                                             params: params, retryAuth: false)
             }
             throw DSMServerError(code: code, api: api)
         } catch let error as DSMServerError
-                    where retryAuth && [106, 107, 119].contains(error.code) {
+                    where retryAuth && error.canRetryAfterReauthentication {
             try await refreshSessionOrNotify()
             return try await apiDataGET(api: api, method: method,
                                         params: params, retryAuth: false)
@@ -1100,7 +1146,7 @@ public actor SynologyService: PhotoLibraryService {
         let envelope = try decoder.decode(SuccessEnvelope.self, from: data)
         guard envelope.success == true else {
             let code = envelope.error?.code ?? -1
-            if retryAuth, [106, 107, 119].contains(code) {
+            if retryAuth, DSMServerError(code: code, api: api).canRetryAfterReauthentication {
                 try await refreshSessionOrNotify()
                 return try await apiSuccess(api: api, method: method, params: params, retryAuth: false)
             }
@@ -1119,7 +1165,7 @@ public actor SynologyService: PhotoLibraryService {
             let success = (json["success"] as? Bool) ?? ((json["success"] as? NSNumber)?.boolValue ?? false)
             if !success {
                 let code = ((json["error"] as? [String: Any])?["code"] as? NSNumber)?.intValue ?? -1
-                if retryAuth, [106, 107, 119].contains(code) {
+                if retryAuth, DSMServerError(code: code, api: api).canRetryAfterReauthentication {
                     try await refreshSessionOrNotify()
                     return try await apiRawData(api: api, method: method, params: params, retryAuth: false)
                 }
@@ -1197,6 +1243,9 @@ public actor SynologyService: PhotoLibraryService {
     }
 
     private static let additionalJSON = "[\"thumbnail\",\"resolution\",\"orientation\",\"exif\",\"tag\",\"description\",\"gps\",\"address\",\"person\",\"favorite\",\"video_meta\"]"
+    // The web client's album request also asks for these two fields; the
+    // remaining fields are the metadata MyPhotos displays in its info panel.
+    private static let albumAdditionalJSON = "[\"thumbnail\",\"resolution\",\"orientation\",\"exif\",\"tag\",\"description\",\"gps\",\"address\",\"person\",\"favorite\",\"video_meta\",\"video_convert\",\"provider_user_id\"]"
     private static let minimalAdditionalJSON = "[\"thumbnail\",\"resolution\",\"orientation\"]"
 }
 

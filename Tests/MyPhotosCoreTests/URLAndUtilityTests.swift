@@ -54,6 +54,9 @@ final class URLAndUtilityTests: XCTestCase {
         XCTAssertTrue(DSMServerError(code: 400, api: "x").localizedDescription.contains("密码"))
         XCTAssertTrue(DSMServerError(code: 119, api: "x").isAuthenticationExpired)
         XCTAssertFalse(DSMServerError(code: 105, api: "x").isAuthenticationExpired)
+        XCTAssertFalse(DSMServerError(code: 803, api: "x").isAuthenticationExpired)
+        XCTAssertTrue(DSMServerError(code: 803, api: "x").canRetryAfterReauthentication)
+        XCTAssertTrue(DSMServerError(code: 803, api: "x").localizedDescription.contains("权限"))
         XCTAssertEqual(SynologyAuthError.otpRequired.errorDescription?.isEmpty, false)
     }
 }

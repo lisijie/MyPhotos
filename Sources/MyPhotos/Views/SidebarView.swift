@@ -7,49 +7,49 @@ struct SidebarView: View {
     var body: some View {
         List(selection: selectionBinding) {
             Section("共享空间") {
-                Label("所有照片", systemImage: "photo.on.rectangle.angled")
-                    .tag(SidebarItemID.timeline)
-                    .dismissViewerOnTap(model)
-                if model.favoritesAvailable {
-                    Label("收藏", systemImage: "heart")
-                        .badge(model.favorites.count)
-                        .tag(SidebarItemID.favorites)
-                        .dismissViewerOnTap(model)
+                MenuSidebarRow(.timeline) {
+                    Label("所有照片", systemImage: "photo.on.rectangle.angled")
                 }
-                Label("最近添加", systemImage: "clock")
-                    .tag(SidebarItemID.recentlyAdded)
-                    .dismissViewerOnTap(model)
-                Label("人物", systemImage: "person.crop.square")
-                    .tag(SidebarItemID.people)
-                    .dismissViewerOnTap(model)
+                if model.favoritesAvailable {
+                    MenuSidebarRow(.favorites) {
+                        Label("收藏", systemImage: "heart")
+                            .badge(model.favorites.count)
+                    }
+                }
+                MenuSidebarRow(.recentlyAdded) {
+                    Label("最近添加", systemImage: "clock")
+                }
+                MenuSidebarRow(.people) {
+                    Label("人物", systemImage: "person.crop.square")
+                }
             }
 
             if !model.albums.isEmpty {
                 Section("相册") {
                     ForEach(model.albums) { album in
-                        Label {
-                            HStack(spacing: 4) {
-                                Text(album.name).lineLimit(1)
-                                Spacer(minLength: 2)
-                                if album.itemCount > 0 {
-                                    Text("\(album.itemCount)")
-                                        .font(.system(size: 9.5))
-                                        .foregroundStyle(.secondary)
+                        MenuSidebarRow(.album(id: album.id, name: album.name)) {
+                            Label {
+                                HStack(spacing: 4) {
+                                    Text(album.name).lineLimit(1)
+                                    Spacer(minLength: 2)
+                                    if album.itemCount > 0 {
+                                        Text("\(album.itemCount)")
+                                            .font(.system(size: 9.5))
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                            } icon: {
+                                Image(systemName: "rectangle.stack")
+                            }
+                            .contextMenu {
+                                Button("重命名相册…") {
+                                    model.promptRenameAlbum(album)
+                                }
+                                Button("删除相册…", role: .destructive) {
+                                    model.promptDeleteAlbum(album)
                                 }
                             }
-                        } icon: {
-                            Image(systemName: "rectangle.stack")
                         }
-                        .tag(SidebarItemID.album(id: album.id, name: album.name))
-                        .contextMenu {
-                            Button("重命名相册…") {
-                                model.promptRenameAlbum(album)
-                            }
-                            Button("删除相册…", role: .destructive) {
-                                model.promptDeleteAlbum(album)
-                            }
-                        }
-                        .dismissViewerOnTap(model)
                     }
                 }
             }
@@ -63,15 +63,15 @@ struct SidebarView: View {
             }
 
             Section("媒体类型") {
-                Label("视频", systemImage: "video")
-                    .tag(SidebarItemID.media(.video))
-                    .dismissViewerOnTap(model)
-                Label("照片", systemImage: "photo")
-                    .tag(SidebarItemID.media(.photo))
-                    .dismissViewerOnTap(model)
-                Label("实况照片", systemImage: "livephoto")
-                    .tag(SidebarItemID.media(.live))
-                    .dismissViewerOnTap(model)
+                MenuSidebarRow(.media(.video)) {
+                    Label("视频", systemImage: "video")
+                }
+                MenuSidebarRow(.media(.photo)) {
+                    Label("照片", systemImage: "photo")
+                }
+                MenuSidebarRow(.media(.live)) {
+                    Label("实况照片", systemImage: "livephoto")
+                }
             }
         }
         .listStyle(.sidebar)
@@ -139,6 +139,35 @@ struct SidebarView: View {
 
     private var sidebarBackground: some View {
         SidebarGlassBackground()
+    }
+}
+
+/// The top-level sidebar rows need a repeated-click path: SwiftUI `List` does
+/// not write its selection binding when the already-selected row is clicked.
+/// Keep the `.tag` on the wrapper so normal selection still works.
+private struct MenuSidebarRow<Content: View>: View {
+    let item: SidebarItemID
+    let content: Content
+    @Environment(AppModel.self) private var model
+
+    init(_ item: SidebarItemID, @ViewBuilder content: () -> Content) {
+        self.item = item
+        self.content = content()
+    }
+
+    var body: some View {
+        Group {
+            if model.selectionID == item {
+                content
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .onTapGesture { model.reselectCurrentMenu() }
+            } else {
+                content.frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .tag(item)
+        .dismissViewerOnTap(model)
     }
 }
 

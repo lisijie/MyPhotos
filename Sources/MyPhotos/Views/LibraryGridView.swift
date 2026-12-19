@@ -1,4 +1,5 @@
 import AppKit
+import QuartzCore
 import SwiftUI
 import MyPhotosCore
 
@@ -24,6 +25,11 @@ struct LibraryGridView: View {
             let count = max(2, Int((available + spacing) / (cellSize + spacing)))
             let grid = Array(repeating: GridItem(.flexible(minimum: 60), spacing: spacing), count: count)
             let columnWidth = max(60, (available - spacing * CGFloat(count - 1)) / CGFloat(count))
+            let folderColumnCount = max(1, min(4, Int((available + 10) / 250)))
+            let folderColumns = Array(
+                repeating: GridItem(.flexible(minimum: 110), spacing: 10, alignment: .leading),
+                count: folderColumnCount
+            )
 
             ZStack(alignment: .bottom) {
                 ScrollViewReader { scrollProxy in
@@ -31,10 +37,11 @@ struct LibraryGridView: View {
                         Group {
                             if model.isLoading && model.items.isEmpty {
                                 skeletonGrid(columns: grid, cellWidth: columnWidth)
-                            } else if model.items.isEmpty {
+                            } else if model.items.isEmpty && model.currentFolderChildren.isEmpty {
                                 emptyState
                             } else {
-                                contentGrid(columns: grid, cellWidth: columnWidth)
+                                contentGrid(columns: grid, folderColumns: folderColumns,
+                                            cellWidth: columnWidth)
                             }
                         }
                         .padding(.top, 1)
@@ -117,9 +124,14 @@ struct LibraryGridView: View {
         return responder is NSControl
     }
 
-    private func contentGrid(columns: [GridItem], cellWidth: CGFloat) -> some View {
-        LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
+    private func contentGrid(columns: [GridItem], folderColumns: [GridItem],
+                             cellWidth: CGFloat) -> some View {
+        let folders = model.currentFolderChildren
+        return LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
             Color.clear.frame(height: 0).id("top")
+            if !folders.isEmpty {
+                folderSection(folders, columns: folderColumns)
+            }
             ForEach(model.sections) { section in
                 Section {
                     LazyVGrid(columns: columns, spacing: spacing) {
@@ -141,7 +153,13 @@ struct LibraryGridView: View {
                 }
             }
 
-            if model.isLoadingMore {
+            if model.items.isEmpty && !folders.isEmpty {
+                Text("这个文件夹里没有照片")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 28)
+            } else if model.isLoadingMore {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
                     Text("正在载入更多…")
@@ -156,6 +174,30 @@ struct LibraryGridView: View {
                     .padding(.vertical, 22)
             }
         }
+    }
+
+    /// Non-recursive folder browsing: show only the current directory's
+    /// immediate children above its own photos. Opening a child replaces this
+    /// view with that child's own subfolders and photos.
+    private func folderSection(_ folders: [PhotoFolder], columns: [GridItem]) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text("子文件夹")
+                    .font(.system(size: 14, weight: .semibold))
+                Text("\(folders.count)")
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(.secondary)
+                Spacer()
+            }
+            LazyVGrid(columns: columns, alignment: .leading, spacing: 9) {
+                ForEach(folders, id: \.id) { folder in
+                    FolderContentsTile(folder: folder)
+                }
+            }
+        }
+        .padding(.horizontal, gridPadding)
+        .padding(.top, 14)
+        .padding(.bottom, 18)
     }
 
     private func skeletonGrid(columns: [GridItem], cellWidth: CGFloat) -> some View {
@@ -267,6 +309,12 @@ private final class GridScrollPager {
 /// mouse-wheel scrolling. Trackpad scrolling keeps its native momentum; the
 /// wheel animation provides an exponential ease-out (damped) response instead
 /// of jumping by whole notches.
+///
+/// The animation is stepped by a `CADisplayLink` anchored to the scroll view's
+/// screen, so every step lands on a display refresh. A timer fires on its own
+/// cadence: it can tick twice in one frame (or miss a frame when the main
+/// thread is busy), which makes the content move in uneven jumps and read as
+/// dragging/ghosting even though the easing math itself is smooth.
 private struct GridScrollViewReader: NSViewRepresentable {
     let pager: GridScrollPager
 
@@ -315,12 +363,13 @@ private struct GridScrollViewReader: NSViewRepresentable {
     }
 
     @MainActor
-    final class Coordinator {
+    final class Coordinator: NSObject {
         weak var view: ReaderView?
         weak var pager: GridScrollPager?
         private var scrollMonitor: Any?
-        private var smoothTimer: Timer?
+        private var displayLink: CADisplayLink?
         private var targetY: CGFloat = 0
+        private var lastAppliedY: CGFloat = 0
         private var lastTick: CFTimeInterval = 0
         private var isSmoothing = false
 
@@ -361,7 +410,7 @@ private struct GridScrollViewReader: NSViewRepresentable {
             let points = event.scrollingDeltaY * max(1, scrollView.verticalLineScroll)
             let direction: CGFloat = scrollView.contentView.isFlipped ? -1 : 1
             targetY = constrainedOriginY(targetY + direction * points, in: scrollView)
-            startTimerIfNeeded()
+            startDisplayLinkIfNeeded(for: scrollView)
             return true
         }
 
@@ -383,6 +432,7 @@ private struct GridScrollViewReader: NSViewRepresentable {
         private func beginSmoothingIfNeeded(for scrollView: NSScrollView) {
             guard !isSmoothing else { return }
             targetY = scrollView.contentView.bounds.origin.y
+            lastAppliedY = targetY
             lastTick = CACurrentMediaTime()
             isSmoothing = true
         }
@@ -394,16 +444,20 @@ private struct GridScrollViewReader: NSViewRepresentable {
             return clip.constrainBoundsRect(rect).origin.y
         }
 
-        private func startTimerIfNeeded() {
-            guard smoothTimer == nil else { return }
-            let timer = Timer(timeInterval: 1.0 / 120.0, repeats: true) { [weak self] _ in
-                // Scheduled on the main run loop, so this is the main actor.
-                MainActor.assumeIsolated {
-                    self?.stepSmoothing()
-                }
-            }
-            RunLoop.main.add(timer, forMode: .common)
-            smoothTimer = timer
+        private func startDisplayLinkIfNeeded(for scrollView: NSScrollView) {
+            guard displayLink == nil, scrollView.window != nil else { return }
+            let link = scrollView.displayLink(target: self,
+                                              selector: #selector(displayLinkFired(_:)))
+            link.add(to: .main, forMode: .common)
+            displayLink = link
+        }
+
+        /// Invoked by the display link on the main thread once per visible
+        /// frame. Using the link rather than a run-loop timer keeps the step
+        /// cadence locked to the display's refresh and avoids both double
+        /// steps in one frame and dropped frames that show up as trailing.
+        @objc private func displayLinkFired(_ link: CADisplayLink) {
+            stepSmoothing()
         }
 
         private func stepSmoothing() {
@@ -413,11 +467,21 @@ private struct GridScrollViewReader: NSViewRepresentable {
                 return
             }
             let clip = scrollView.contentView
+            let origin = clip.bounds.origin
+
+            // A precise (trackpad) scroll, a Page Up/Down jump or SwiftUI's
+            // scrollTo can move the clip view while a wheel animation is still
+            // settling. Hand control to the new owner instead of pulling the
+            // content back to the now-stale wheel target.
+            guard abs(origin.y - lastAppliedY) < 1.0 else {
+                stopSmoothing()
+                return
+            }
+
             let now = CACurrentMediaTime()
             let dt = min(1.0 / 30.0, max(1.0 / 240.0, now - lastTick))
             lastTick = now
 
-            let origin = clip.bounds.origin
             let remaining = targetY - origin.y
             if abs(remaining) < 0.25 {
                 if origin.y != targetY {
@@ -433,13 +497,72 @@ private struct GridScrollViewReader: NSViewRepresentable {
             let nextY = origin.y + remaining * factor
             clip.scroll(to: NSPoint(x: origin.x, y: nextY))
             scrollView.reflectScrolledClipView(clip)
+            lastAppliedY = nextY
         }
 
         private func stopSmoothing() {
-            smoothTimer?.invalidate()
-            smoothTimer = nil
+            displayLink?.invalidate()
+            displayLink = nil
             isSmoothing = false
         }
+    }
+}
+
+private struct FolderContentsTile: View {
+    let folder: PhotoFolder
+    @Environment(AppModel.self) private var model
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var hovered = false
+
+    var body: some View {
+        Button {
+            model.openFolder(folder)
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "folder.fill")
+                    .font(.system(size: 17, weight: .medium))
+                    .foregroundStyle(AppTheme.accent)
+                    .frame(width: 32, height: 32)
+                    .background(
+                        Color.accentColor.opacity(colorScheme == .dark ? 0.15 : 0.10),
+                        in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    )
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(folder.displayName)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Text(folder.fullPath)
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(Color.primary.opacity(
+                        hovered
+                            ? (colorScheme == .dark ? 0.09 : 0.06)
+                            : (colorScheme == .dark ? 0.04 : 0.025)
+                    ))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(hovered ? 0.16 : 0.07), lineWidth: 1)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+        .help(folder.fullPath)
     }
 }
 

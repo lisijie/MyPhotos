@@ -70,6 +70,11 @@ final class MockURLProtocol: URLProtocol {
         return data
     }
 
+    static func isWebThumbnail(_ request: URLRequest) -> Bool {
+        guard let path = request.url?.path else { return false }
+        return path.contains("/synofoto/api/v2/") && path.hasSuffix("/Thumbnail/get")
+    }
+
     static func json(_ object: Any, for request: URLRequest, status: Int = 200) -> (HTTPURLResponse, Data) {
         let data = try! JSONSerialization.data(withJSONObject: object)
         let response = HTTPURLResponse(
@@ -119,8 +124,9 @@ final class SynologyServiceHTTPTests: XCTestCase {
         return try SynologyService(configuration: config, session: session)
     }
 
-    private func loginSuccess() -> [String: Any] {
-        ["success": true, "data": ["sid": "SID123", "synotoken": "TOKEN123", "did": "dev"]]
+    private func loginSuccess(sid: String = "SID123",
+                              token: String = "TOKEN123") -> [String: Any] {
+        ["success": true, "data": ["sid": sid, "synotoken": token, "did": "dev"]]
     }
 
     private func itemJSON(id: Int, filename: String, type: String = "photo",
@@ -309,6 +315,112 @@ final class SynologyServiceHTTPTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(loginCount, 2)
     }
 
+    func testFolder803AfterRebootReauthenticatesAndRetries() async throws {
+        var loginCount = 0
+        var childListCalls = 0
+        var retryCookie: String?
+        var retryHeaderToken: String?
+        var retryQueryToken: String?
+        MockURLProtocol.handler = { request in
+            let params = MockURLProtocol.queryItems(request)
+            if request.url?.path.hasSuffix("/auth.cgi") == true {
+                loginCount += 1
+                return MockURLProtocol.json(
+                    self.loginSuccess(sid: "SID\(loginCount)", token: "TOKEN\(loginCount)"),
+                    for: request
+                )
+            }
+            if params["api"] == "SYNO.Foto.Browse.Item" {
+                return MockURLProtocol.json(
+                    self.listResponse([self.itemJSON(id: 1, filename: "PROBE.JPG")]),
+                    for: request
+                )
+            }
+            if params["api"] == "SYNO.FotoTeam.Browse.Folder" {
+                if params["method"] == "list_parents" {
+                    return MockURLProtocol.json(
+                        ["success": true, "data": ["list": [
+                            ["id": 1542, "name": "/2016年", "parent": 1]
+                        ]]],
+                        for: request
+                    )
+                }
+                childListCalls += 1
+                if childListCalls == 1 {
+                    // DSM discarded the session on reboot; Photos reports the
+                    // stale folder request as 803 instead of a session code.
+                    return MockURLProtocol.json(
+                        ["success": false, "error": ["code": 803]], for: request
+                    )
+                }
+                retryCookie = request.value(forHTTPHeaderField: "Cookie")
+                retryHeaderToken = request.value(forHTTPHeaderField: "X-Syno-Token")
+                retryQueryToken = params["SynoToken"]
+                return MockURLProtocol.json(
+                    ["success": true, "data": ["list": [
+                        ["id": 1543, "name": "/2016年/01 月", "parent": 1542]
+                    ]]],
+                    for: request
+                )
+            }
+            return MockURLProtocol.json(["success": false, "error": ["code": 102]], for: request)
+        }
+
+        let service = try makeService()
+        try await service.authenticate()
+        let roots = try await service.fetchFolders(parentID: nil, space: .team)
+        XCTAssertEqual(roots.map(\.id), [1542])
+
+        let children = try await service.fetchFolders(parentID: 1542, space: .team)
+        XCTAssertEqual(children.map(\.id), [1543])
+        XCTAssertEqual(loginCount, 2)
+        XCTAssertEqual(childListCalls, 2)
+        XCTAssertEqual(retryCookie, "id=SID2")
+        XCTAssertEqual(retryHeaderToken, "TOKEN2")
+        XCTAssertEqual(retryQueryToken, "TOKEN2")
+    }
+
+    func testPersistent803StopsAfterOneReLogin() async throws {
+        var loginCount = 0
+        var itemListCalls = 0
+        MockURLProtocol.handler = { request in
+            let params = MockURLProtocol.queryItems(request)
+            if request.url?.path.hasSuffix("/auth.cgi") == true {
+                loginCount += 1
+                return MockURLProtocol.json(self.loginSuccess(), for: request)
+            }
+            if params["api"] == "SYNO.Foto.Browse.Item" {
+                return MockURLProtocol.json(
+                    self.listResponse([self.itemJSON(id: 1, filename: "PROBE.JPG")]),
+                    for: request
+                )
+            }
+            if params["api"] == "SYNO.FotoTeam.Browse.Item" {
+                itemListCalls += 1
+                return MockURLProtocol.json(
+                    ["success": false, "error": ["code": 803]], for: request
+                )
+            }
+            return MockURLProtocol.json(["success": false, "error": ["code": 102]], for: request)
+        }
+
+        let service = try makeService()
+        try await service.authenticate()
+        do {
+            _ = try await service.fetchItems(
+                scope: .folder(id: 1542, name: "2016年", space: .team),
+                offset: 0, limit: 50
+            )
+            XCTFail("Expected a persistent 803 to be surfaced")
+        } catch let error as DSMServerError {
+            XCTAssertEqual(error.code, 803)
+            XCTAssertEqual(error.localizedDescription,
+                           "没有该共享空间文件夹的访问权限（代码 803）。")
+        }
+        XCTAssertEqual(loginCount, 2)
+        XCTAssertEqual(itemListCalls, 2)
+    }
+
     func testThumbnailReloginsAfterSessionExpiry() async throws {
         var loginCount = 0
         var thumbnailCalls = 0
@@ -318,13 +430,7 @@ final class SynologyServiceHTTPTests: XCTestCase {
                 loginCount += 1
                 return MockURLProtocol.json(self.loginSuccess(), for: request)
             }
-            switch params["api"] {
-            case "SYNO.Foto.Browse.Item":
-                return MockURLProtocol.json(
-                    self.listResponse([self.itemJSON(id: 55, filename: "D.JPG")]),
-                    for: request
-                )
-            case "SYNO.Foto.Thumbnail":
+            if MockURLProtocol.isWebThumbnail(request) {
                 thumbnailCalls += 1
                 if thumbnailCalls == 1 {
                     return MockURLProtocol.json(
@@ -333,6 +439,53 @@ final class SynologyServiceHTTPTests: XCTestCase {
                     )
                 }
                 return MockURLProtocol.binary(self.jpeg, for: request)
+            }
+            switch params["api"] {
+            case "SYNO.Foto.Browse.Item":
+                return MockURLProtocol.json(
+                    self.listResponse([self.itemJSON(id: 55, filename: "D.JPG")]),
+                    for: request
+                )
+            default:
+                return MockURLProtocol.json(["success": false, "error": ["code": 102]], for: request)
+            }
+        }
+
+        let service = try makeService()
+        try await service.authenticate()
+        let item = PhotoItem(id: 55, filename: "D.JPG",
+                             time: Date(timeIntervalSince1970: 1_700_000_000))
+        let data = try await service.thumbnailData(for: item, size: .medium)
+        XCTAssertEqual(data, jpeg)
+        XCTAssertEqual(thumbnailCalls, 2)
+        XCTAssertEqual(loginCount, 2)
+    }
+
+    func testThumbnail803AfterRebootReauthenticatesAndRetries() async throws {
+        var loginCount = 0
+        var thumbnailCalls = 0
+        MockURLProtocol.handler = { request in
+            let params = MockURLProtocol.queryItems(request)
+            if request.url?.path.hasSuffix("/auth.cgi") == true {
+                loginCount += 1
+                return MockURLProtocol.json(self.loginSuccess(), for: request)
+            }
+            if MockURLProtocol.isWebThumbnail(request) {
+                thumbnailCalls += 1
+                if thumbnailCalls == 1 {
+                    return MockURLProtocol.json(
+                        ["success": false, "error": ["code": 803]],
+                        for: request
+                    )
+                }
+                return MockURLProtocol.binary(self.jpeg, for: request)
+            }
+            switch params["api"] {
+            case "SYNO.Foto.Browse.Item":
+                return MockURLProtocol.json(
+                    self.listResponse([self.itemJSON(id: 55, filename: "D.JPG")]),
+                    for: request
+                )
             default:
                 return MockURLProtocol.json(["success": false, "error": ["code": 102]], for: request)
             }
@@ -363,15 +516,16 @@ final class SynologyServiceHTTPTests: XCTestCase {
                     for: request
                 )
             }
+            if MockURLProtocol.isWebThumbnail(request) {
+                return MockURLProtocol.json(
+                    ["success": false, "error": ["code": 106]],
+                    for: request
+                )
+            }
             switch params["api"] {
             case "SYNO.Foto.Browse.Item":
                 return MockURLProtocol.json(
                     self.listResponse([self.itemJSON(id: 56, filename: "E.JPG")]),
-                    for: request
-                )
-            case "SYNO.Foto.Thumbnail":
-                return MockURLProtocol.json(
-                    ["success": false, "error": ["code": 106]],
                     for: request
                 )
             default:
@@ -395,6 +549,7 @@ final class SynologyServiceHTTPTests: XCTestCase {
 
     func testThumbnailAndDownload() async throws {
         var thumbnailParams: [String: String] = [:]
+        var thumbnailPath: String?
         var downloadParams: [String: String] = [:]
         var binaryHeaders: [String: String] = [:]
         MockURLProtocol.handler = { request in
@@ -402,17 +557,19 @@ final class SynologyServiceHTTPTests: XCTestCase {
             if request.url?.path.hasSuffix("/auth.cgi") == true {
                 return MockURLProtocol.json(self.loginSuccess(), for: request)
             }
-            switch params["api"] {
-            case "SYNO.Foto.Browse.Item":
-                return MockURLProtocol.json(self.listResponse([self.itemJSON(id: 55, filename: "D.JPG")]),
-                                            for: request)
-            case "SYNO.Foto.Thumbnail":
+            if MockURLProtocol.isWebThumbnail(request) {
+                thumbnailPath = request.url?.path
                 thumbnailParams = params
                 binaryHeaders = [
                     "cookie": request.value(forHTTPHeaderField: "Cookie") ?? "",
                     "token": request.value(forHTTPHeaderField: "X-Syno-Token") ?? "",
                 ]
                 return MockURLProtocol.binary(self.jpeg, for: request)
+            }
+            switch params["api"] {
+            case "SYNO.Foto.Browse.Item":
+                return MockURLProtocol.json(self.listResponse([self.itemJSON(id: 55, filename: "D.JPG")]),
+                                            for: request)
             case "SYNO.Foto.Download":
                 downloadParams = params
                 return MockURLProtocol.binary(self.jpeg, for: request)
@@ -428,11 +585,14 @@ final class SynologyServiceHTTPTests: XCTestCase {
 
         let thumb = try await service.thumbnailData(for: item, size: .medium)
         XCTAssertEqual(thumb, jpeg)
-        XCTAssertEqual(thumbnailParams["api"], "SYNO.Foto.Thumbnail")
-        XCTAssertEqual(thumbnailParams["size"], "m")
-        XCTAssertEqual(thumbnailParams["type"], "unit")
+        XCTAssertEqual(thumbnailPath, "/synofoto/api/v2/p/Thumbnail/get")
+        XCTAssertNil(thumbnailParams["api"])
+        XCTAssertNil(thumbnailParams["mode"])
+        XCTAssertNil(thumbnailParams["_sid"])
+        XCTAssertEqual(thumbnailParams["size"], "\"m\"")
+        XCTAssertEqual(thumbnailParams["type"], "\"unit\"")
         XCTAssertEqual(thumbnailParams["id"], "55")
-        XCTAssertEqual(thumbnailParams["cache_key"], "55_1700000000")
+        XCTAssertEqual(thumbnailParams["cache_key"], "\"55_1700000000\"")
         XCTAssertEqual(binaryHeaders["cookie"], "id=SID123")
         XCTAssertEqual(binaryHeaders["token"], "TOKEN123")
 
@@ -555,13 +715,87 @@ final class SynologyServiceHTTPTests: XCTestCase {
         XCTAssertEqual(listParams["api"], "SYNO.FotoTeam.Browse.Item")
     }
 
+    func testRecentlyAddedUsesOnlyItsOwnAPI() async throws {
+        var recentlyCalls = 0
+        var timelineCalls = 0
+        var recentlyParams: [String: String] = [:]
+        var fail = false
+        MockURLProtocol.handler = { request in
+            let params = MockURLProtocol.queryItems(request)
+            if request.url?.path.hasSuffix("/auth.cgi") == true {
+                return MockURLProtocol.json(self.loginSuccess(), for: request)
+            }
+            if params["api"] == "SYNO.Foto.Browse.Item" {
+                return MockURLProtocol.json(
+                    self.listResponse([self.itemJSON(id: 1, filename: "PROBE.JPG")]),
+                    for: request
+                )
+            }
+            if params["api"] == "SYNO.FotoTeam.Browse.RecentlyAdded" {
+                recentlyCalls += 1
+                recentlyParams = params
+                if fail {
+                    return MockURLProtocol.json(
+                        ["success": false, "error": ["code": 103]], for: request
+                    )
+                }
+                return MockURLProtocol.json(
+                    self.listResponse([
+                        self.itemJSON(id: 31, filename: "RECENT_A.JPG"),
+                        self.itemJSON(id: 32, filename: "RECENT_B.JPG"),
+                    ]),
+                    for: request
+                )
+            }
+            if params["api"] == "SYNO.FotoTeam.Browse.Item" {
+                timelineCalls += 1
+                return MockURLProtocol.json(
+                    self.listResponse([self.itemJSON(id: 99, filename: "FALLBACK.JPG")]),
+                    for: request
+                )
+            }
+            return MockURLProtocol.json(["success": false, "error": ["code": 102]], for: request)
+        }
+
+        let service = try makeService()
+        try await service.authenticate()
+        let page = try await service.fetchItems(
+            scope: .recentlyAdded(space: .team), offset: 0, limit: 2
+        )
+        XCTAssertEqual(page.items.map(\.id), [31, 32])
+        XCTAssertEqual(recentlyCalls, 1)
+        XCTAssertEqual(timelineCalls, 0)
+        XCTAssertEqual(recentlyParams["version"], "6")
+        XCTAssertEqual(recentlyParams["offset"], "0")
+        XCTAssertEqual(recentlyParams["limit"], "2")
+        XCTAssertTrue(recentlyParams["additional"]?.contains("\"thumbnail\"") == true)
+
+        fail = true
+        do {
+            _ = try await service.fetchItems(
+                scope: .recentlyAdded(space: .team), offset: 0, limit: 2
+            )
+            XCTFail("Expected RecentlyAdded error without fallback")
+        } catch let error as DSMServerError {
+            XCTAssertEqual(error.code, 103)
+        }
+        XCTAssertEqual(recentlyCalls, 2)
+        XCTAssertEqual(timelineCalls, 0)
+    }
+
     func testThumbnailUsesUnitIDAndVersionTwo() async throws {
         var thumbnailParams: [String: String] = [:]
+        var thumbnailPath: String?
         var downloadParams: [String: String] = [:]
         MockURLProtocol.handler = { request in
             let params = MockURLProtocol.queryItems(request)
             if request.url?.path.hasSuffix("/auth.cgi") == true {
                 return MockURLProtocol.json(self.loginSuccess(), for: request)
+            }
+            if MockURLProtocol.isWebThumbnail(request) {
+                thumbnailPath = request.url?.path
+                thumbnailParams = params
+                return MockURLProtocol.binary(self.jpeg, for: request)
             }
             switch params["api"] {
             case "SYNO.Foto.Browse.Item":
@@ -570,9 +804,6 @@ final class SynologyServiceHTTPTests: XCTestCase {
                                                     unitID: 104_502)]),
                     for: request
                 )
-            case "SYNO.Foto.Thumbnail":
-                thumbnailParams = params
-                return MockURLProtocol.binary(self.jpeg, for: request)
             case "SYNO.Foto.Download":
                 downloadParams = params
                 return MockURLProtocol.binary(self.jpeg, for: request)
@@ -589,13 +820,147 @@ final class SynologyServiceHTTPTests: XCTestCase {
         XCTAssertEqual(item.unitID, 104_502)
 
         _ = try await service.thumbnailData(for: item, size: .medium)
+        XCTAssertEqual(thumbnailPath, "/synofoto/api/v2/p/Thumbnail/get")
         XCTAssertEqual(thumbnailParams["id"], "104502")
-        XCTAssertEqual(thumbnailParams["version"], "2")
-        XCTAssertEqual(thumbnailParams["cache_key"], "104502_1700000000")
+        XCTAssertEqual(thumbnailParams["cache_key"], "\"104502_1700000000\"")
 
         _ = try await service.originalData(for: item)
         XCTAssertEqual(downloadParams["unit_id"], "[104502]")
         XCTAssertEqual(downloadParams["version"], "2")
+    }
+
+    func testThumbnailWebRouteUsesExpectedQueryWithoutAlbumID() async throws {
+        var thumbnailParams: [String: String] = [:]
+        var thumbnailPath: String?
+        var thumbnailCalls = 0
+        MockURLProtocol.handler = { request in
+            let params = MockURLProtocol.queryItems(request)
+            if request.url?.path.hasSuffix("/auth.cgi") == true {
+                return MockURLProtocol.json(self.loginSuccess(), for: request)
+            }
+            if MockURLProtocol.isWebThumbnail(request) {
+                thumbnailCalls += 1
+                thumbnailPath = request.url?.path
+                thumbnailParams = params
+                return MockURLProtocol.binary(self.jpeg, for: request)
+            }
+            switch params["api"] {
+            case "SYNO.Foto.Browse.Item":
+                return MockURLProtocol.json(
+                    self.listResponse([self.itemJSON(id: 1, filename: "PROBE.JPG")]),
+                    for: request
+                )
+            case "SYNO.FotoTeam.Browse.Item":
+                return MockURLProtocol.json(
+                    self.listResponse([self.itemJSON(id: 70, filename: "FOLDER.JPG", unitID: 705)]),
+                    for: request
+                )
+            default:
+                return MockURLProtocol.json(["success": false, "error": ["code": 102]], for: request)
+            }
+        }
+
+        let service = try makeService()
+        try await service.authenticate()
+        let page = try await service.fetchItems(scope: .timeline(space: .team),
+                                                offset: 0, limit: 10)
+        let item = try XCTUnwrap(page.items.first)
+        let data = try await service.thumbnailData(for: item, size: .small)
+
+        XCTAssertEqual(data, jpeg)
+        XCTAssertEqual(thumbnailCalls, 1)
+        XCTAssertEqual(thumbnailPath, "/synofoto/api/v2/t/Thumbnail/get")
+        XCTAssertEqual(thumbnailParams["id"], "705")
+        XCTAssertEqual(thumbnailParams["type"], "\"unit\"")
+        XCTAssertEqual(thumbnailParams["size"], "\"sm\"")
+        XCTAssertEqual(thumbnailParams["cache_key"], "\"705_1700000000\"")
+        XCTAssertEqual(thumbnailParams["SynoToken"], "TOKEN123")
+        XCTAssertNil(thumbnailParams["album_id"])
+        XCTAssertNil(thumbnailParams["api"])
+        XCTAssertNil(thumbnailParams["version"])
+        XCTAssertNil(thumbnailParams["method"])
+        XCTAssertNil(thumbnailParams["mode"])
+        XCTAssertNil(thumbnailParams["_sid"])
+    }
+
+    func testSharedAlbumOwnerZeroUsesTeamThumbnailRoute() async throws {
+        var thumbnailPath: String?
+        var thumbnailCalls = 0
+        MockURLProtocol.handler = { request in
+            let params = MockURLProtocol.queryItems(request)
+            if request.url?.path.hasSuffix("/auth.cgi") == true {
+                return MockURLProtocol.json(self.loginSuccess(), for: request)
+            }
+            if MockURLProtocol.isWebThumbnail(request) {
+                thumbnailCalls += 1
+                thumbnailPath = request.url?.path
+                return MockURLProtocol.binary(self.jpeg, for: request)
+            }
+            if params["api"] == "SYNO.Foto.Browse.Item" {
+                return MockURLProtocol.json(
+                    self.listResponse([self.itemJSON(id: 1, filename: "PROBE.JPG")]),
+                    for: request
+                )
+            }
+            return MockURLProtocol.json(["success": false, "error": ["code": 102]], for: request)
+        }
+
+        let service = try makeService()
+        try await service.authenticate()
+        // Album items are decoded as .personal, but owner_user_id == 0 means
+        // Shared Space; the web route uses the team (`t`) prefix.
+        let item = PhotoItem(id: 901, filename: "ALBUM.JPG",
+                             time: Date(timeIntervalSince1970: 1_700_000_000),
+                             ownerUserID: 0, space: .personal)
+        let data = try await service.thumbnailData(for: item, size: .medium)
+
+        XCTAssertEqual(data, jpeg)
+        XCTAssertEqual(thumbnailCalls, 1)
+        XCTAssertEqual(thumbnailPath, "/synofoto/api/v2/t/Thumbnail/get")
+    }
+
+    func testThumbnailFallsBackToLegacyRouteAndRemembersIt() async throws {
+        var webCalls = 0
+        var legacyCalls = 0
+        MockURLProtocol.handler = { request in
+            let params = MockURLProtocol.queryItems(request)
+            if request.url?.path.hasSuffix("/auth.cgi") == true {
+                return MockURLProtocol.json(self.loginSuccess(), for: request)
+            }
+            if MockURLProtocol.isWebThumbnail(request) {
+                webCalls += 1
+                return MockURLProtocol.json(
+                    ["success": false, "error": ["code": 102]], for: request
+                )
+            }
+            switch params["api"] {
+            case "SYNO.Foto.Browse.Item":
+                return MockURLProtocol.json(
+                    self.listResponse([self.itemJSON(id: 1, filename: "PROBE.JPG")]),
+                    for: request
+                )
+            case "SYNO.Foto.Thumbnail":
+                legacyCalls += 1
+                return MockURLProtocol.binary(self.jpeg, for: request)
+            default:
+                return MockURLProtocol.json(["success": false, "error": ["code": 102]], for: request)
+            }
+        }
+
+        let service = try makeService()
+        try await service.authenticate()
+        let item = PhotoItem(id: 55, filename: "D.JPG",
+                             time: Date(timeIntervalSince1970: 1_700_000_000))
+
+        let first = try await service.thumbnailData(for: item, size: .medium)
+        XCTAssertEqual(first, jpeg)
+        XCTAssertEqual(webCalls, 2)
+        XCTAssertEqual(legacyCalls, 1)
+
+        let second = try await service.thumbnailData(for: item, size: .medium)
+        XCTAssertEqual(second, jpeg)
+        XCTAssertEqual(webCalls, 2)
+        XCTAssertEqual(legacyCalls, 2)
     }
 
     func testFoldersUseVersionTwoAndSupportChildren() async throws {
@@ -711,6 +1076,68 @@ final class SynologyServiceHTTPTests: XCTestCase {
         try await service.deleteItems(page.items)
         XCTAssertEqual(deleteParams["version"], "7")
         XCTAssertEqual(deleteParams["id"], "[101,102]")
+    }
+
+    func testAlbumItemsUseWebClientParamsOnly() async throws {
+        var albumParams: [String: String]?
+        var albumListCalls = 0
+        var teamItemCalls = 0
+        MockURLProtocol.handler = { request in
+            let params = MockURLProtocol.queryItems(request)
+            if request.url?.path.hasSuffix("/auth.cgi") == true {
+                return MockURLProtocol.json(self.loginSuccess(), for: request)
+            }
+            if params["api"] == "SYNO.FotoTeam.Browse.Item" {
+                teamItemCalls += 1
+                return MockURLProtocol.json(
+                    self.listResponse([self.itemJSON(id: 999, filename: "WRONG_SPACE.JPG")]),
+                    for: request
+                )
+            }
+            if params["api"] == "SYNO.Foto.Browse.Item" {
+                guard params["album_id"] == "2" else {
+                    // The login probe.
+                    return MockURLProtocol.json(
+                        self.listResponse([self.itemJSON(id: 1, filename: "PROBE.JPG")]),
+                        for: request
+                    )
+                }
+                albumListCalls += 1
+                albumParams = params
+                return MockURLProtocol.json(
+                    self.listResponse([
+                        self.itemJSON(id: 41, filename: "A.JPG"),
+                        self.itemJSON(id: 42, filename: "B.JPG"),
+                    ]),
+                    for: request
+                )
+            }
+            return MockURLProtocol.json(["success": false, "error": ["code": 102]], for: request)
+        }
+
+        let service = try makeService()
+        try await service.authenticate()
+        let page = try await service.fetchItems(
+            scope: .album(id: 2, name: "2022年精选"), offset: 0, limit: 200
+        )
+
+        let params = try XCTUnwrap(albumParams)
+        XCTAssertEqual(albumListCalls, 1)
+        XCTAssertEqual(teamItemCalls, 0)
+        XCTAssertEqual(params["api"], "SYNO.Foto.Browse.Item")
+        XCTAssertEqual(params["method"], "list")
+        XCTAssertEqual(params["version"], "7")
+        XCTAssertEqual(params["album_id"], "2")
+        XCTAssertEqual(params["offset"], "0")
+        XCTAssertEqual(params["limit"], "200")
+        XCTAssertEqual(params["sort_by"], "\"takentime\"")
+        XCTAssertEqual(params["sort_direction"], "\"asc\"")
+        let additional = params["additional"] ?? ""
+        XCTAssertTrue(additional.contains("\"exif\""))
+        XCTAssertTrue(additional.contains("\"video_convert\""))
+        XCTAssertTrue(additional.contains("\"provider_user_id\""))
+        XCTAssertEqual(page.items.map(\.id), [41, 42])
+        XCTAssertEqual(page.items.first?.space, .personal)
     }
 
     func testAlbumAddAndCreateUseNormalAlbumV1() async throws {

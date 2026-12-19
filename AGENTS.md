@@ -17,7 +17,8 @@ directly as a SwiftPM executable.
   - `MyPhotosCore` (`Sources/MyPhotosCore`) — models, Synology API client, demo
     service, thumbnail cache, grouping. Fully testable.
   - `MyPhotos` (`Sources/MyPhotos`) — SwiftUI/AppKit application.
-- Tests: `Tests/MyPhotosCoreTests` (50 XCTest cases at the time of writing).
+- Tests: `Tests/MyPhotosCoreTests` (58 XCTest cases) and `Tests/MyPhotosAppTests`
+  (2 XCTest cases) at the time of writing.
 - No third-party dependencies.
 
 ## First rules
@@ -43,6 +44,12 @@ directly as a SwiftPM executable.
 6. **Do not leave half-applied UI fixes.** macOS titlebar/toolbar and inspector
    behavior is intentionally peculiar here; see the UI invariants below before
    changing backgrounds or layout.
+7. **Performance changes need explicit confirmation first.** Treat loading,
+   pagination, caching, concurrency, image decoding, rendering/layout and
+   data-volume changes as performance-sensitive. Before implementing or
+   installing one, state the concrete impact (request count, complexity,
+   memory/disk, UI cost) and wait for the user's explicit confirmation. Never
+   ship or install first and explain afterwards.
 
 ## Quick start
 
@@ -94,6 +101,9 @@ direct `swift` invocations.
 | `Sources/MyPhotosCore/Services/ThumbnailStore.swift` | Two-level image cache, request coalescing, network gate, failure backoff. |
 | `Sources/MyPhotosCore/Demo/DemoService.swift` | Offline demo implementation of the service protocol. |
 | `Tests/MyPhotosCoreTests/SynologyServiceHTTPTests.swift` | Mocked NAS HTTP contracts; update when request shapes/versions change. |
+| `Tests/MyPhotosAppTests/FolderBrowseTests.swift` | AppModel regression: selecting a folder loads only its own photos and immediate children. |
+| `Tests/MyPhotosAppTests/MenuBrowseTests.swift` | AppModel regression: menu switches clear old items, and repeated menu clicks reload. |
+| `docs/API.md` | Complete inventory of app requests: endpoint, version, method, parameters, triggers. |
 
 `PhotoLibraryService` is the seam between the app and either `SynologyService` or
 `DemoService`. If you add a service operation, implement it in both conformers and
@@ -129,7 +139,9 @@ Authentication:
   `enable_syno_token=yes`.
 - Requests use `Cookie: id=<sid>` (plus `_sid` where applicable) and
   `X-Syno-Token`.
-- Session errors 106/107/119 trigger one fresh login/retry.
+- Session errors 106/107/119 trigger one fresh login/retry. After a NAS reboot a
+  stale Shared Space folder request can also answer 803; treat it as a
+  re-auth candidate, retry once, and only then report folder permission denied.
 - Entry points are probed at `/webapi/entry.cgi` and `/photo/webapi/entry.cgi`.
 
 Browsing:
@@ -137,7 +149,7 @@ Browsing:
 - Items: `SYNO.FotoTeam.Browse.Item` v7.
 - Folders: `SYNO.FotoTeam.Browse.Folder` v2.
 - People: `SYNO.FotoTeam.Browse.Person` v3 (covers load after NAS delays).
-- Recently added: `SYNO.FotoTeam.Browse.RecentlyAdded`.
+- Recently added: `SYNO.FotoTeam.Browse.RecentlyAdded` only (no timeline fallback).
 - Search: `SYNO.FotoTeam.Search.Search` v1 `list_item`, **GET only**. Sending it as
   a form POST returns code 120. Its `additional` parameter accepts only
   `["thumbnail"]`; the full `Browse.Item` set also returns 120. Quote the keyword
@@ -152,6 +164,12 @@ Images and video:
 
 - Thumbnails/download/streaming use `additional.thumbnail.unit_id`, **not** the list
   item `id`, and API v2.
+- Thumbnail GETs use the Photos web client route
+  `/synofoto/api/v2/{t|p}/Thumbnail/get` with `id=<unitID>`, JSON-quoted `type`,
+  `size`, and `cache_key`, and `SynoToken`; no `album_id`, `mode`, or `_sid`.
+  `t` = team, `p` = personal. `owner_user_id == 0` means team for album items.
+  Keep the old `entry.cgi` `SYNO.*.Thumbnail` request only as a remembered
+  fallback for NAS versions without the web route.
 - Sizes: `sm`, `m`, `xl`; prefetch and grid use `.medium`.
 - Downloaded originals can be ZIP; `ZipExtractor` unwraps them.
 - Video duration from the API is milliseconds; convert to seconds.
@@ -172,6 +190,11 @@ Albums (personal/account-visible only):
   NAS proves a shape wrong.
 - Album item add can fail when shared-space item IDs are not accepted by the
   personal album API. Surface the server error instead of hiding it.
+- Album items come from one request: `SYNO.Foto.Browse.Item` v7 `list` with
+  `album_id`, `sort_by="takentime"` and `sort_direction="asc"` (the string
+  values are JSON-quoted in the web client's form body). Do not probe
+  `SYNO.FotoTeam.Browse.Item` or `id` aliases, and do not validate the reply
+  against a cached `item_count` before accepting it.
 - Deleting an album deletes only the album, never the photos.
 - Removing an item from an album only breaks the album association.
 
@@ -186,12 +209,15 @@ Deletion:
 Error handling:
 
 - `DSMServerError` includes `api` and `code`. 103 = unsupported/unavailable;
-  120 = invalid parameter; 106/107/119 = auth.
+  120 = invalid parameter; 106/107/119 = auth. 803 is normally folder permission
+  denied, but Photos can use it for a session invalidated by a NAS reboot, so
+  `canRetryAfterReauthentication` triggers one fresh login/retry; a persistent
+  803 is surfaced with a permission-specific message.
 - `Host is down` / `NSURLErrorDomain -1004` in logs means the Mac cannot reach the
   NAS (sleep/Wi‑Fi/DSM down), not a stuck image loader.
 - Page load failures show `errorMessage`; viewer image failures show a retry state.
   Do not silently leave an infinite `ProgressView`.
-- Image GETs (thumbnail/download) retry once on session errors 106/107/119 via
+- Image GETs (thumbnail/download) retry once on session errors 106/107/119 and 803 via
   `refreshSessionOrNotify()`. If the automatic re-login needs the user (bad
   password, OTP, disabled account), the service posts `.synologyLoginRequired`
   and `AppModel.handleLoginRequired` returns to the login screen with the error.
@@ -334,8 +360,15 @@ Error handling:
   binding for a repeated click, so without this the click is silently ignored.
   Do not use `.selectionDisabled` or a manual selection background; that breaks
   the native highlight and keyboard navigation.
-- Folders are first-level by default with expandable nested children; selecting a
-  folder must aggregate descendants recursively.
+- Top-level menu rows use `MenuSidebarRow` for the same repeated-click reason:
+  when already selected they call `AppModel.reselectCurrentMenu()`. Switching
+  `configureScope` must clear `items` and set `isLoading` before the async
+  request so the old scope's list never looks like the new scope's content.
+- Folders are first-level by default with expandable nested children. Folder
+  browsing is **non-recursive**: selecting a folder loads only its immediate
+  child folders and its own photos; opening a child folder repeats that for the
+  child. Show the immediate children as tiles above the photos in the main view.
+  Do not reintroduce descendant traversal or eager fetching of nested folders.
 - Albums appear above folders; people use covers from the person API.
 - The sidebar scroll bar overlay and translucency are intentional.
 - The inspector reuses its thumbnail view across selections, so `RemoteThumbnail`
@@ -372,7 +405,7 @@ the Synology layer:
 - Verify album add/remove/rename/delete request shapes.
 - Do not make tests depend on a live NAS or mutate real data.
 
-Current test count is 50. If you add tests, update the count in `README.md` and the
+Current test count is 60. If you add tests, update the count in `README.md` and the
 test section here.
 
 ## Packaging and release

@@ -21,6 +21,7 @@ public struct DSMServerError: LocalizedError, Sendable {
         case 106: return "登录会话已超时，请重新连接。"
         case 107: return "登录会话被中断，请重新连接。"
         case 119: return "登录会话已失效，请重新连接。"
+        case 803: return "没有该共享空间文件夹的访问权限（代码 803）。"
         case 400: return "账号或密码错误。"
         case 401: return "访客账号已被停用。"
         case 402: return "账号已被停用。"
@@ -34,6 +35,16 @@ public struct DSMServerError: LocalizedError, Sendable {
 
     public var isAuthenticationExpired: Bool {
         [106, 107, 119].contains(code)
+    }
+
+    /// Whether a fresh login followed by one retry may recover this error.
+    ///
+    /// Photos normally reports an invalid session as 106/107/119, but a Shared
+    /// Space folder request can also answer 803 ("no folder permission") when
+    /// DSM has discarded the session, for example after a NAS reboot. Retry
+    /// once with a new session; a persistent 803 is a real permission error.
+    public var canRetryAfterReauthentication: Bool {
+        isAuthenticationExpired || code == 803
     }
 }
 

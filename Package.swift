@@ -27,5 +27,11 @@ let package = Package(
             path: "Tests/MyPhotosCoreTests",
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
+        .testTarget(
+            name: "MyPhotosAppTests",
+            dependencies: ["MyPhotos"],
+            path: "Tests/MyPhotosAppTests",
+            swiftSettings: [.swiftLanguageMode(.v5)]
+        ),
     ]
 )
