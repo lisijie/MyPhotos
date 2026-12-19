@@ -86,15 +86,39 @@ public final class ThumbnailStore {
     public func image(for item: PhotoItem, size: ThumbnailSize,
                       forceRetry: Bool = false) async -> NSImage? {
         let key = cacheKey(item: item, size: size)
+        let service = self.service
+        return await loadThumbnailImage(key: key, preferHDR: size == .large,
+                                        forceRetry: forceRetry) {
+            try await service.thumbnailData(for: item, size: size)
+        }
+    }
+
+    /// Person avatars use the same memory/disk cache, network gate, request
+    /// coalescing and failure backoff as item thumbnails, but are fetched with
+    /// `type="person"` and the person's own `additional.thumbnail.cache_key`.
+    public func image(for person: PhotoPerson, space: PhotoSpace,
+                      forceRetry: Bool = false) async -> NSImage? {
+        let key = cacheKey(person: person, space: space)
+        let service = self.service
+        return await loadThumbnailImage(key: key, preferHDR: false,
+                                        forceRetry: forceRetry) {
+            try await service.personThumbnailData(for: person, space: space)
+        }
+    }
+
+    private func loadThumbnailImage(
+        key: String,
+        preferHDR: Bool,
+        forceRetry: Bool,
+        fetch: @escaping @Sendable () async throws -> Data
+    ) async -> NSImage? {
         if let cached = thumbnailMemory.object(forKey: key as NSString) { return cached }
         if forceRetry { failures.removeValue(forKey: key) }
         if let failure = failures[key], failure.nextRetry > Date() { return nil }
         if let task = inflight[key] { return await task.value }
 
         let url = diskURL(for: key)
-        let service = self.service
         let gate = networkGate
-        let preferHDR = size == .large
         let task = Task<NSImage?, Never> { [weak self] in
             if let data = try? Data(contentsOf: url),
                let image = Self.decode(data, preferHDR: preferHDR) {
@@ -105,7 +129,7 @@ public final class ThumbnailStore {
             await gate.acquire()
             let data: Data
             do {
-                data = try await service.thumbnailData(for: item, size: size)
+                data = try await fetch()
             } catch {
                 await gate.release()
                 return nil
@@ -349,6 +373,12 @@ public final class ThumbnailStore {
 
     private func cacheKey(item: PhotoItem, sizeName: String) -> String {
         let raw = "\(item.cacheKeyString)-\(sizeName)"
+        return stableHash(raw)
+    }
+
+    private func cacheKey(person: PhotoPerson, space: PhotoSpace) -> String {
+        let raw = "person-\(namespace)-\(space.rawValue)-\(person.id)-" +
+            "\(person.thumbnailCacheKey ?? "none")"
         return stableHash(raw)
     }
 

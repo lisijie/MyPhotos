@@ -17,8 +17,8 @@ directly as a SwiftPM executable.
   - `MyPhotosCore` (`Sources/MyPhotosCore`) — models, Synology API client, demo
     service, thumbnail cache, grouping. Fully testable.
   - `MyPhotos` (`Sources/MyPhotos`) — SwiftUI/AppKit application.
-- Tests: `Tests/MyPhotosCoreTests` (58 XCTest cases) and `Tests/MyPhotosAppTests`
-  (2 XCTest cases) at the time of writing.
+- Tests: `Tests/MyPhotosCoreTests` (59 XCTest cases) and `Tests/MyPhotosAppTests`
+  (3 XCTest cases) at the time of writing.
 - No third-party dependencies.
 
 ## First rules
@@ -148,7 +148,15 @@ Browsing:
 
 - Items: `SYNO.FotoTeam.Browse.Item` v7.
 - Folders: `SYNO.FotoTeam.Browse.Folder` v2.
-- People: `SYNO.FotoTeam.Browse.Person` v3 (covers load after NAS delays).
+- People: `SYNO.FotoTeam.Browse.Person` v1. Load only when the 人物 menu is
+  clicked: `count` first (`show_more=true`, `show_hidden=false`), then `list`
+  (`additional=["thumbnail"]`, `offset`/`limit=100`, `show_more=false`,
+  `show_hidden=false`). The count supplies the total shown in the toolbar.
+  `PeopleGalleryView` automatically requests the next list page (same params,
+  `offset` increased by 100, no second `count`) when the last card appears, until
+  the total is reached or a page is short/empty. `PhotoPerson.thumbnailCacheKey` comes from
+  `data.list[].additional.thumbnail.cache_key`. Codes 102/103/105 are treated
+  as an empty people list.
 - Recently added: `SYNO.FotoTeam.Browse.RecentlyAdded` only (no timeline fallback).
 - Search: `SYNO.FotoTeam.Search.Search` v1 `list_item`, **GET only**. Sending it as
   a form POST returns code 120. Its `additional` parameter accepts only
@@ -170,6 +178,11 @@ Images and video:
   `t` = team, `p` = personal. `owner_user_id == 0` means team for album items.
   Keep the old `entry.cgi` `SYNO.*.Thumbnail` request only as a remembered
   fallback for NAS versions without the web route.
+- Person avatars use the same web route with `id=<personID>`,
+  `type="person"`, the person's `additional.thumbnail.cache_key`, and **no
+  `size`**; they always use the shared-space `t` route and do not use the legacy
+  fallback. They go through `ThumbnailStore.image(for:space:)` so they share
+  the cache, network gate and failure backoff.
 - Sizes: `sm`, `m`, `xl`; prefetch and grid use `.medium`.
 - Downloaded originals can be ZIP; `ZipExtractor` unwraps them.
 - Video duration from the API is milliseconds; convert to seconds.
@@ -236,6 +249,8 @@ Error handling:
 - Cache key includes server namespace, space, item ID, capture time, Synology
   `cache_key`, and size. The capture time keeps same-filename/different-photo items
   from sharing a thumbnail cache entry.
+- Person avatar keys include the namespace, space, person ID and the person
+  list's thumbnail `cache_key`; they share the same memory/disk limits and gate.
 - Global network gate: 6 concurrent image requests.
 - Prefetch: up to 40 visible items, 4 concurrent, `.medium`.
 - Failure backoff: 5s initial, exponential, capped at 60s. **A success clears all
@@ -369,7 +384,8 @@ Error handling:
   child folders and its own photos; opening a child folder repeats that for the
   child. Show the immediate children as tiles above the photos in the main view.
   Do not reintroduce descendant traversal or eager fetching of nested folders.
-- Albums appear above folders; people use covers from the person API.
+- Albums appear above folders. The 人物 page is loaded on menu click with the
+  count → list sequence, and cards use the `type="person"` thumbnail endpoint.
 - The sidebar scroll bar overlay and translucency are intentional.
 - The inspector reuses its thumbnail view across selections, so `RemoteThumbnail`
   must clear `image` when `itemKey` changes; otherwise the previous photo's
@@ -405,8 +421,8 @@ the Synology layer:
 - Verify album add/remove/rename/delete request shapes.
 - Do not make tests depend on a live NAS or mutate real data.
 
-Current test count is 60. If you add tests, update the count in `README.md` and the
-test section here.
+Current test count is 62 (59 core + 3 app). If you add tests, update the count
+in `README.md` and the test section here.
 
 ## Packaging and release
 

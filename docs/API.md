@@ -110,15 +110,18 @@ JSON 响应统一是 DSM 包装：
 - 团队时间线可能没有 `total` / `count`，这时根据当前页是否被填满来判断是否还有下一页。
 
 界面常规一页的 `limit` 是 **200**（`AppModel.pageSize`）；加载更多时 `offset = items.count`。
-文件夹的直接子目录列表和目录预取使用 500，收藏 ID 预取使用 2000，人物列表使用 500。
+文件夹的直接子目录列表和目录预取使用 500，收藏 ID 预取使用 2000，人物列表每页 100
+（见 3.4）。
 
 条目列表的 `additional` 有三套：
 
 | 用途 | 值 |
 |---|---|
-| 常规（时间线、文件夹、人物、媒体、收藏、最近添加） | `["thumbnail","resolution","orientation","exif","tag","description","gps","address","person","favorite","video_meta"]` |
+| 常规（时间线、文件夹、媒体、收藏、最近添加） | `["thumbnail","resolution","orientation","exif","tag","description","gps","address","person","favorite","video_meta"]` |
 | 相册条目 | 在常规列表基础上再加入 `video_convert`、`provider_user_id`（共 13 项，见 4.2） |
 | 参数被拒后的精简重试 | `["thumbnail","resolution","orientation"]` |
+
+人物列表的 `additional` 只有 `["thumbnail"]`，并带 `show_more=false`、`show_hidden=false`。
 
 常规条目列表收到错误 `101` 时，会**用同一 API 再请求一次**，只把 `additional` 换成
 精简列表。其他接口参数见各节。
@@ -240,11 +243,11 @@ api=SYNO.API.Auth&version=6&method=logout&session=webui&_sid=<sid>
 | 功能 | API | 版本 | method | 参数 |
 |---|---|---|---|---|
 | 共享空间文件夹根列表 | `SYNO.FotoTeam.Browse.Folder` | 2 | `list_parents` | `offset=0&limit=500` |
-| 共享空间人物列表 | `SYNO.FotoTeam.Browse.Person` | 3 | `list` | `offset=0&limit=500` |
 | 相册列表 | `SYNO.Foto.Browse.Album` | 5 | `list` | `offset=0&limit=500` |
 
 然后请求收藏 ID（见 5.1）并加载当前时间线第一页。目录请求失败时对应列表保留为空，
 不会阻塞其他请求；相册列表不带 `sort_by`（Photos 1.9.1 的相册列表会拒绝）。
+人物列表不在启动时加载，只在点击“人物”菜单时按 3.4 节的 count → list 顺序请求。
 
 **文件夹根列表的兼容回退**：`list_parents` 返回 `103` 时，改用：
 
@@ -252,9 +255,6 @@ api=SYNO.API.Auth&version=6&method=logout&session=webui&_sid=<sid>
 api=SYNO.FotoTeam.Browse.Folder&version=2&method=list
 offset=0&limit=500&id=0
 ```
-
-**人物列表兼容**：`SYNO.FotoTeam.Browse.Person` 返回 `102/103/105` 时，客户端把人物列表
-当作空，而不是报错。
 
 ### 3.2 文件夹展开和单层加载
 
@@ -336,10 +336,31 @@ person_id=<personID>
 offset=<...>&limit=200&additional=<常规 additional>
 ```
 
-**人物列表**仍使用 3.1 的 `SYNO.FotoTeam.Browse.Person` v3 `list`。人物头像没有专门的
-接口：如果人物记录带 `cover` 就用它，否则 `fetchItems(scope: .person, offset: 0, limit: 1)`
-取第一张，然后用 `size=sm` 的缩略图（见 7.1）。由于当前 `PhotoPerson` 解码器把
-`cover` 置空、只保留 `cover` 数字 ID，实际走“按人物列表取第一张 + 小缩略图”的路径。
+**人物页（点击“人物”菜单）**：先请求总数：
+
+```http
+api=SYNO.FotoTeam.Browse.Person&version=1&method=count
+show_more=true&show_hidden=false
+```
+
+再用返回的 `data.count` 作为总数，请求人物列表第一页（`limit=100`，列表项带缩略图信息）：
+
+```http
+api=SYNO.FotoTeam.Browse.Person&version=1&method=list
+additional=["thumbnail"]&offset=0&limit=100
+show_more=false&show_hidden=false
+```
+
+点击菜单时先请求这一页；`data.count` 用于界面显示总数。`data.list[].additional.thumbnail.cache_key`
+会解码到 `PhotoPerson.thumbnailCacheKey`，头像请求见 7.1（`type="person"`、`id=<personID>`）。
+人物列表不再通过取人物第一张照片来生成头像。count / list 返回 `102/103/105` 时客户端把
+人物列表当作空，而不是报错。
+
+**人物自动翻页**：人物网格滚动到最后一张卡片露出时，客户端自动请求下一页，沿用同一 list
+参数并把 `offset` 增加 100、`limit` 仍为 100；不重复请求 count。加载完成后继续按同样方式
+加载，直到已加载数量达到 `data.count`，或某页为空/不足 100 条（或只返回已显示过的人物）。
+工具栏在用 count 总数大于已加载数量时显示 `已加载 / 总数 人`。加载更多失败时停止继续请求
+并显示错误信息；重新点击“人物”或刷新会从头开始第一页。
 
 **最近添加**（点击“最近添加”）：
 
@@ -582,8 +603,8 @@ params: id=[<itemID>, ...], version=7
 
 ### 7.1 缩略图（Photos 网页版路由）
 
-**触发**：网格、信息面板、人物头像、查看器胶片栏、预取。所有都调用
-`thumbnailData(for:size:)`。
+**触发**：网格、信息面板、查看器胶片栏、预取调用 `thumbnailData(for:size:)`；人物头像调用
+`personThumbnailData(for:space:)`（经 `ThumbnailStore.image(for:space:)` 缓存）。
 
 ```http
 GET {baseURL}/synofoto/api/v2/{t|p}/Thumbnail/get
@@ -604,6 +625,15 @@ X-Syno-Token: <token>
   &type=%22unit%22&size=%22sm%22&SynoToken=<token>
 ```
 
+人物头像也走这条网页路由，但**不带 `size`**，`id` 是人物 ID，`type` 是
+JSON 编码的 `"person"`：
+
+```text
+/synofoto/api/v2/t/Thumbnail/get
+  ?id=2277&cache_key=%2252387_1627687749%22
+  &type=%22person%22&SynoToken=<token>
+```
+
 这里的 `{baseURL}` 是规范化后的服务器根地址（保留反向代理前缀），不能拼
 `photoRoot`（`photoRoot` 可能带 `/webapi` 或 `/photo/webapi`）。
 
@@ -612,16 +642,16 @@ X-Syno-Token: <token>
 | 参数 | 值 |
 |---|---|
 | 路径段 | `t` = 共享空间，`p` = 个人空间 |
-| `id` | 条目的 `unitID`（`additional.thumbnail.unit_id`，没有则 `item.id`）；只发 `unitID`，不先试 `item.id` |
-| `cache_key` | 有 `additional.thumbnail.cache_key` 时附带；值做 JSON 字符串编码（URL 中是 `%22...%22`） |
-| `type` | JSON 编码的 `"unit"`（即 `%22unit%22`） |
-| `size` | JSON 编码的 `"sm"` / `"m"` / `"xl"`；`small -> sm`、`medium -> m`、`large -> xl` |
+| `id` | 条目缩略图用 `unitID`（`additional.thumbnail.unit_id`，没有则 `item.id`）；人物头像用人物 `id` |
+| `cache_key` | 有 `additional.thumbnail.cache_key` 时附带（人物头像取人物列表的同名字段）；值做 JSON 字符串编码（URL 中是 `%22...%22`） |
+| `type` | 条目是 JSON 编码的 `"unit"`（`%22unit%22`）；人物头像是 `"person"`（`%22person%22`） |
+| `size` | 仅条目缩略图：JSON 编码的 `"sm"` / `"m"` / `"xl"`；`small -> sm`、`medium -> m`、`large -> xl`。人物头像不带此参数 |
 | `SynoToken` | 当前 token；与旧接口不同，不自动附加 `album_id` |
 
 请求不带 `album_id`，也不带旧接口的 `api`、`version`、`method`、`mode`、`_sid`
 query 参数；认证继续用 `Cookie: id=<sid>`，URL 中带 `SynoToken`。
 
-空间前缀选择：
+**条目缩略图**的空间前缀选择：
 
 1. 默认按 `item.space` 选择（`.team -> t`，`.personal -> p`）。
 2. 相册条目由相册 API 返回时当前 `.space` 可能是 `.personal`，如果
@@ -633,7 +663,10 @@ query 参数；认证继续用 `Cookie: id=<sid>`，URL 中带 `SynoToken`。
    直接走旧路由，避免每张都重复失败。
 5. 会话错误（含 803）仍按 2.3 节重登并整体重试一次。
 
-界面使用的尺寸：网格/信息面板/预取是 `m`，人物头像是 `sm`，查看器和大预览是 `xl`。
+**人物头像**固定使用共享空间的 `t` 网页路由（`id=<personID>`、`type="person"`），不带
+`size`，也不走旧 `entry.cgi` 回退；会话错误仍按 2.3 节重登并重试一次。
+
+界面使用的尺寸：网格/信息面板/预取是 `m`，查看器和大预览是 `xl`。
 
 ### 7.2 原图下载
 
@@ -699,10 +732,10 @@ body: id=<itemID>&_sid=<sid>
 | 登录 / OTP | `SYNO.API.Auth` v6 `login`（`/auth.cgi`），成功后 `SYNO.Foto.Browse.Item` v1 入口探测 |
 | 自动重登 | 同上 `login`，随后重放触发 106/107/119/803 的请求一次 |
 | 退出登录/切换账号 | `SYNO.API.Auth` v6 `logout` |
-| 启动/刷新 | Folder `list_parents`、Person `list`、Album `list`；然后 Favorites 列表、当前页面列表 |
+| 启动/刷新 | Folder `list_parents`、Album `list`；然后 Favorites 列表、当前页面列表（人物只在点击“人物”时加载） |
 | 所有照片 | `SYNO.FotoTeam.Browse.Item` v7 `list` |
 | 照片/视频/实况筛选 | 同上 + `type=photo` / `video` / `live` |
-| 人物页 | `SYNO.FotoTeam.Browse.Person` v3 `list`；人物卡片再取小缩略图 |
+| 点击“人物”菜单 | 先 `SYNO.FotoTeam.Browse.Person` v1 `count`（`show_more=true`、`show_hidden=false`），再 v1 `list`（`additional=["thumbnail"]`、`offset=0`、`limit=100`、`show_more=false`、`show_hidden=false`）；人物网格滚动到底自动继续 v1 `list`（同样的参数，`offset` 每次加 100，不重复 count）；人物卡片逐张请求 `GET /synofoto/api/v2/t/Thumbnail/get`（`id=personID`、`type="person"`、`cache_key`，无 `size`） |
 | 点击人物 | `SYNO.FotoTeam.Browse.Item` v7 `list` + `person_id` |
 | 展开文件夹 | `SYNO.FotoTeam.Browse.Folder` v2 `list` + `id=<父目录>` |
 | 点击文件夹 | 并发 `Folder.list`（`id=<当前目录>`）+ `Team.Browse.Item.list`（`folder_id` / `sort_by=takentime` / `sort_direction=desc`，第一页 `limit=200`）；只展示直接子目录与本目录照片；滚动加载更多继续 offset 分页 |
@@ -719,7 +752,8 @@ body: id=<itemID>&_sid=<sid>
 | 点击收藏页面 | `SYNO.FotoTeam.Browse.Item` v7 `list` + `favorite_only=true` |
 | 收藏/取消收藏 | `SYNO.FotoTeam.Browse.Item` v7 `set_favorite`（103 时改 `set`），每张一条请求 |
 | 删除照片/视频 | `{prefix}.Browse.Item` v7 `delete`，按空间分组，500 个 ID 一批 |
-| 网格/信息面板/预取缩略图 | `GET /synofoto/api/v2/{t 或 p}/Thumbnail/get`，`id=unitID`，`size="m"`（人物头像用 `"sm"`） |
+| 网格/信息面板/预取缩略图 | `GET /synofoto/api/v2/{t 或 p}/Thumbnail/get`，`id=unitID`，`type="unit"`，`size="m"` |
+| 人物头像 | `GET /synofoto/api/v2/t/Thumbnail/get`，`id=personID`，`type="person"`，`cache_key`，不带 `size` |
 | 查看器大预览 | 先 `/synofoto/api/v2/{t 或 p}/Thumbnail/get` + `size="xl"`，再 `Download` v2 `download` 原图；失败回退 `xl` 缩略图 |
 | 导出 | `Download` v2 `download` 原图（每项一次；ZIP 会解包） |
 | 播放视频 | `Streaming` v2 `streaming` URL；失败回退 `Download` v2 `download` |

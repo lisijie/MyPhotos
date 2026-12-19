@@ -110,13 +110,18 @@ public struct PhotoPerson: Identifiable, Hashable, Sendable, Decodable {
     public var itemCount: Int
     public var cover: PhotoItem?
     public var coverID: Int?
+    /// `additional.thumbnail.cache_key` from `Browse.Person.list`.
+    /// Person thumbnails are requested with `type="person"` and this key.
+    public var thumbnailCacheKey: String?
 
-    public init(id: Int, name: String, itemCount: Int = 0, cover: PhotoItem? = nil, coverID: Int? = nil) {
+    public init(id: Int, name: String, itemCount: Int = 0, cover: PhotoItem? = nil,
+                coverID: Int? = nil, thumbnailCacheKey: String? = nil) {
         self.id = id
         self.name = name
         self.itemCount = itemCount
         self.cover = cover
         self.coverID = coverID
+        self.thumbnailCacheKey = thumbnailCacheKey
     }
 
     public init(from decoder: Decoder) throws {
@@ -127,15 +132,40 @@ public struct PhotoPerson: Identifiable, Hashable, Sendable, Decodable {
             ?? c.decodeIntIfPresent(forKey: .count) ?? 0
         cover = nil
         coverID = c.decodeIntIfPresent(forKey: .coverID)
+        thumbnailCacheKey = try? c.decodeIfPresent(PersonAdditional.self, forKey: .additional)?
+            .thumbnail?.cacheKey
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, name, count
+        case id, name, count, additional
         case itemCount = "item_count"
         case coverID = "cover"
     }
 
+    private struct PersonAdditional: Decodable {
+        let thumbnail: PhotoThumbnailInfo?
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            thumbnail = try? c.decodeIfPresent(PhotoThumbnailInfo.self, forKey: .thumbnail)
+        }
+
+        enum CodingKeys: String, CodingKey { case thumbnail }
+    }
+
     public var displayName: String {
         name.isEmpty || name == "Unnamed" ? "未命名人物" : name
+    }
+}
+
+public struct PersonPage: Sendable {
+    public var people: [PhotoPerson]
+    /// Total from `Browse.Person.count`. The list and count methods use
+    /// different `show_more` values, so this can exceed `people.count`.
+    public var total: Int
+
+    public init(people: [PhotoPerson], total: Int) {
+        self.people = people
+        self.total = total
     }
 }

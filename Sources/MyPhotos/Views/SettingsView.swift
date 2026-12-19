@@ -95,7 +95,10 @@ struct SettingsView: View {
                 Section("操作") {
                     Button("刷新资料库") { model.refresh() }
                     Button("重新载入文件夹与人物") {
-                        Task { await model.loadCatalogs() }
+                        Task {
+                            await model.loadCatalogs()
+                            await model.reloadPeople()
+                        }
                     }
                     Button("退出登录", role: .destructive) {
                         model.signOut(removeAccount: false)

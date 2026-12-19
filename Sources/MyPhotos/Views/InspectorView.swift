@@ -5,7 +5,6 @@ import MyPhotosCore
 struct PeopleGalleryView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.colorScheme) private var colorScheme
-    @State private var isRefreshing = false
 
     private let columns = [GridItem(.adaptive(minimum: 138, maximum: 180), spacing: 22)]
 
@@ -23,7 +22,7 @@ struct PeopleGalleryView: View {
                 .padding(.top, 20)
 
                 if model.people.isEmpty {
-                    if isRefreshing || model.isLoadingCatalogs {
+                    if model.isLoadingPeople {
                         ProgressView()
                             .frame(maxWidth: .infinity, minHeight: 260)
                     } else {
@@ -38,23 +37,35 @@ struct PeopleGalleryView: View {
                     LazyVGrid(columns: columns, spacing: 24) {
                         ForEach(model.people) { person in
                             PersonCard(person: person)
+                                .onAppear {
+                                    guard person.id == model.people.last?.id else { return }
+                                    Task { await model.loadMorePeople() }
+                                }
                         }
                     }
                     .padding(.horizontal, 24)
                     .padding(.bottom, 30)
+
+                    if model.isLoadingMorePeople {
+                        HStack(spacing: 8) {
+                            ProgressView().controlSize(.small)
+                            Text("正在载入更多人物…")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.bottom, 24)
+                    } else if !model.peopleHasMore {
+                        Text("已显示全部 \(model.people.count) 位人物")
+                            .font(.system(size: 10))
+                            .foregroundStyle(.tertiary)
+                            .frame(maxWidth: .infinity)
+                            .padding(.bottom, 24)
+                    }
                 }
             }
         }
         .background(AppTheme.contentBackground(for: colorScheme))
-        .task {
-            guard model.people.isEmpty else { return }
-            isRefreshing = true
-            if let service = model.service,
-               let people = try? await service.fetchPeople(space: .team) {
-                model.replacePeople(people)
-            }
-            isRefreshing = false
-        }
     }
 }
 
@@ -110,8 +121,9 @@ struct PersonCard: View {
         }
         .buttonStyle(.plain)
         .onHover { hovered = $0 }
-        .task(id: person.id) {
+        .task(id: person) {
             guard !model.isDemo else { return }
+            image = nil
             image = await model.coverImage(for: person)
             if image == nil, !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 12_000_000_000)

@@ -79,9 +79,18 @@ public actor DemoService: PhotoLibraryService {
         }
     }
 
-    public func fetchPeople(space: PhotoSpace) async throws -> [PhotoPerson] {
+    public func fetchPeople(space: PhotoSpace) async throws -> PersonPage {
         try await simulateLatency()
-        return library.people
+        return PersonPage(people: library.people, total: library.people.count)
+    }
+
+    public func fetchPeoplePage(space: PhotoSpace, offset: Int,
+                                limit: Int) async throws -> [PhotoPerson] {
+        try await simulateLatency()
+        let all = library.people
+        guard offset >= 0, limit > 0, offset < all.count else { return [] }
+        let end = min(all.count, offset + limit)
+        return Array(all[offset..<end])
     }
 
     public func favoriteIDs(space: PhotoSpace) async throws -> Set<Int> {
@@ -134,6 +143,11 @@ public actor DemoService: PhotoLibraryService {
     public func thumbnailData(for item: PhotoItem, size: ThumbnailSize) async throws -> Data {
         try await simulateLatency(milliseconds: 35)
         return try imageData(for: item, longestEdge: size.pixelSize, quality: 0.84)
+    }
+
+    public func personThumbnailData(for person: PhotoPerson, space: PhotoSpace) async throws -> Data {
+        // The demo UI uses generated initials avatars instead of network covers.
+        throw PhotoLibraryError.unsupported("演示模式的人物头像")
     }
 
     public func originalData(for item: PhotoItem) async throws -> Data {

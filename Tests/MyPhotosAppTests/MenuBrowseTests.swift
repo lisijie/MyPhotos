@@ -43,6 +43,27 @@ final class MenuBrowseTests: XCTestCase {
         XCTAssertEqual(model.currentScope, .timeline(space: .team))
     }
 
+    func testPeopleMenuLoadsPeopleWhenSelected() async throws {
+        let model = AppModel()
+        model.startDemo()
+        try await waitUntil {
+            !model.folderRows.isEmpty && !model.items.isEmpty
+                && !model.isLoading && !model.isLoadingCatalogs
+        }
+        // People are loaded by a menu click, not as a startup catalog.
+        XCTAssertTrue(model.people.isEmpty)
+        XCTAssertNil(model.peopleTotal)
+
+        model.select(.people)
+        XCTAssertTrue(model.showPeopleGallery)
+        XCTAssertTrue(model.isLoadingPeople)
+        try await waitUntil { !model.isLoadingPeople }
+
+        XCTAssertFalse(model.people.isEmpty)
+        XCTAssertEqual(model.peopleTotal, model.people.count)
+        XCTAssertEqual(model.countSubtitle, "\(model.people.count) 人")
+    }
+
     private func waitUntil(
         timeout: TimeInterval = 5,
         _ condition: @escaping @MainActor () -> Bool

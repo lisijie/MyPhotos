@@ -477,17 +477,52 @@ public actor SynologyService: PhotoLibraryService {
         }
     }
 
-    public func fetchPeople(space: PhotoSpace) async throws -> [PhotoPerson] {
+    public func fetchPeople(space: PhotoSpace) async throws -> PersonPage {
         try await ensureLoggedIn()
+        let api = "\(space.apiPrefix).Browse.Person"
         do {
-            let payload: PersonListPayload = try await apiData(
-                api: "\(space.apiPrefix).Browse.Person", method: "list",
-                params: ["version": "3", "offset": "0", "limit": "500"]
+            // Match the Photos web client: count first (with show_more), then
+            // list the visible people with the thumbnail block. The list's
+            // `additional.thumbnail.cache_key` is what the person thumbnail
+            // endpoint needs.
+            let countPayload: PersonCountPayload = try await apiData(
+                api: api, method: "count",
+                params: ["version": "1", "show_more": "true", "show_hidden": "false"]
             )
-            return payload.list ?? []
+            let total = max(0, countPayload.count)
+            let people = try await fetchPersonList(api: api, offset: 0, limit: 100)
+            return PersonPage(people: people, total: total)
+        } catch let error as DSMServerError where [102, 103, 105].contains(error.code) {
+            return PersonPage(people: [], total: 0)
+        }
+    }
+
+    public func fetchPeoplePage(space: PhotoSpace, offset: Int,
+                                limit: Int) async throws -> [PhotoPerson] {
+        guard offset >= 0, limit > 0 else { return [] }
+        try await ensureLoggedIn()
+        let api = "\(space.apiPrefix).Browse.Person"
+        do {
+            return try await fetchPersonList(api: api, offset: offset, limit: limit)
         } catch let error as DSMServerError where [102, 103, 105].contains(error.code) {
             return []
         }
+    }
+
+    private func fetchPersonList(api: String, offset: Int,
+                                 limit: Int) async throws -> [PhotoPerson] {
+        let payload: PersonListPayload = try await apiData(
+            api: api, method: "list",
+            params: [
+                "version": "1",
+                "additional": "[\"thumbnail\"]",
+                "offset": String(offset),
+                "limit": String(limit),
+                "show_more": "false",
+                "show_hidden": "false",
+            ]
+        )
+        return payload.list ?? []
     }
 
     public func searchItems(keyword: String, space: PhotoSpace,
@@ -705,6 +740,29 @@ public actor SynologyService: PhotoLibraryService {
         }
     }
 
+    /// People use `type="person"` with the person ID (not a media unit ID)
+    /// and no `size` parameter on the Photos web thumbnail route.
+    public func personThumbnailData(for person: PhotoPerson, space: PhotoSpace) async throws -> Data {
+        do {
+            return try await personThumbnailDataOnce(for: person, space: space)
+        } catch let error as DSMServerError where error.canRetryAfterReauthentication {
+            try await refreshSessionOrNotify()
+            return try await personThumbnailDataOnce(for: person, space: space)
+        }
+    }
+
+    private func personThumbnailDataOnce(for person: PhotoPerson,
+                                         space: PhotoSpace) async throws -> Data {
+        try await ensureLoggedIn()
+        guard sid != nil else { throw SynologyAuthError.notConnected }
+        guard let url = webPersonThumbnailURL(for: person, space: space) else {
+            throw PhotoLibraryError.invalidResponse
+        }
+        let data = try await getData(url: url, api: "\(space.apiPrefix).Thumbnail")
+        guard Self.looksLikeImage(data) else { throw PhotoLibraryError.invalidResponse }
+        return data
+    }
+
     private func thumbnailDataOnce(for item: PhotoItem, size: ThumbnailSize) async throws -> Data {
         try await ensureLoggedIn()
         guard sid != nil else { throw SynologyAuthError.notConnected }
@@ -812,6 +870,32 @@ public actor SynologyService: PhotoLibraryService {
             items.append(URLQueryItem(name: "cache_key",
                                       value: Self.jsonQuotedString(cacheKey)))
         }
+        if let synoToken {
+            items.append(URLQueryItem(name: "SynoToken", value: synoToken))
+        }
+        components?.queryItems = items
+        return components?.url
+    }
+
+    private func webPersonThumbnailURL(for person: PhotoPerson,
+                                       space: PhotoSpace) -> URL? {
+        let side = space == .team ? "t" : "p"
+        let endpoint = baseURL
+            .appendingPathComponent("synofoto")
+            .appendingPathComponent("api")
+            .appendingPathComponent("v2")
+            .appendingPathComponent(side)
+            .appendingPathComponent("Thumbnail")
+            .appendingPathComponent("get")
+        var components = URLComponents(url: endpoint, resolvingAgainstBaseURL: false)
+        var items = [
+            URLQueryItem(name: "id", value: String(person.id)),
+        ]
+        if let cacheKey = person.thumbnailCacheKey {
+            items.append(URLQueryItem(name: "cache_key",
+                                      value: Self.jsonQuotedString(cacheKey)))
+        }
+        items.append(URLQueryItem(name: "type", value: Self.jsonQuotedString("person")))
         if let synoToken {
             items.append(URLQueryItem(name: "SynoToken", value: synoToken))
         }
@@ -1348,6 +1432,17 @@ private struct PersonListPayload: Decodable {
     }
 
     enum CodingKeys: String, CodingKey { case list }
+}
+
+private struct PersonCountPayload: Decodable {
+    let count: Int
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        count = container.decodeIntIfPresent(forKey: .count) ?? 0
+    }
+
+    enum CodingKeys: String, CodingKey { case count }
 }
 
 // MARK: - TLS trust

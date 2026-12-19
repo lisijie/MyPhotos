@@ -10,7 +10,9 @@ public protocol PhotoLibraryService: AnyObject, Sendable {
     func fetchItems(scope: LibraryScope, offset: Int, limit: Int) async throws -> ItemPage
     func fetchAlbums() async throws -> [PhotoAlbum]
     func fetchFolders(parentID: Int?, space: PhotoSpace) async throws -> [PhotoFolder]
-    func fetchPeople(space: PhotoSpace) async throws -> [PhotoPerson]
+    func fetchPeople(space: PhotoSpace) async throws -> PersonPage
+    /// Loads one additional page of people (without re-sending the count).
+    func fetchPeoplePage(space: PhotoSpace, offset: Int, limit: Int) async throws -> [PhotoPerson]
     func favoriteIDs(space: PhotoSpace) async throws -> Set<Int>
     func setFavorite(itemID: Int, space: PhotoSpace, favorite: Bool) async throws
     func deleteItems(_ items: [PhotoItem]) async throws
@@ -23,6 +25,8 @@ public protocol PhotoLibraryService: AnyObject, Sendable {
                      offset: Int, limit: Int) async throws -> ItemPage
 
     func thumbnailData(for item: PhotoItem, size: ThumbnailSize) async throws -> Data
+    /// The square people thumbnail (`type="person"`) from the Photos web route.
+    func personThumbnailData(for person: PhotoPerson, space: PhotoSpace) async throws -> Data
     func originalData(for item: PhotoItem) async throws -> Data
     func refreshEXIF(for item: PhotoItem) async throws -> PhotoEXIF?
     func albumCover(for album: PhotoAlbum) async throws -> PhotoItem?
@@ -38,7 +42,17 @@ public extension PhotoLibraryService {
         return page.items.first
     }
 
-    func fetchPeople(space: PhotoSpace) async throws -> [PhotoPerson] { [] }
+    func fetchPeople(space: PhotoSpace) async throws -> PersonPage {
+        PersonPage(people: [], total: 0)
+    }
+
+    func fetchPeoplePage(space: PhotoSpace, offset: Int, limit: Int) async throws -> [PhotoPerson] {
+        []
+    }
+
+    func personThumbnailData(for person: PhotoPerson, space: PhotoSpace) async throws -> Data {
+        throw PhotoLibraryError.unsupported("人物头像")
+    }
 
     func videoURL(for item: PhotoItem) async throws -> URL? { nil }
 

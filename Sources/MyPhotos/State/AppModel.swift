@@ -80,6 +80,10 @@ final class AppModel {
     private(set) var folderChildrenByParent: [Int: [PhotoFolder]] = [:]
     private var expandedFolderIDs: Set<Int> = []
     private(set) var people: [PhotoPerson] = []
+    private(set) var peopleTotal: Int?
+    private(set) var isLoadingPeople = false
+    private(set) var isLoadingMorePeople = false
+    private(set) var peopleHasMore = false
     private(set) var favorites: Set<Int> = []
     private(set) var favoritesAvailable = true
 
@@ -111,12 +115,15 @@ final class AppModel {
     private(set) var isLoadingCatalogs = false
 
     // Cover cache
-    private var personCovers: [Int: NSImage] = [:]
+    private var personCovers: [String: NSImage] = [:]
 
     private var loadGeneration = 0
+    private var peopleLoadGeneration = 0
+    private var peopleNextOffset = 0
     private var searchTask: Task<Void, Never>?
     private var toastTask: Task<Void, Never>?
     private let pageSize = 200
+    private let peoplePageSize = 100
 
     init() {
         let defaults = UserDefaults.standard
@@ -147,7 +154,13 @@ final class AppModel {
 
     var countSubtitle: String {
         if isSearchActive { return items.isEmpty ? "无结果" : "\(items.count) 个结果" }
-        if showPeopleGallery { return "\(people.count) 人" }
+        if showPeopleGallery {
+            if isLoadingPeople && people.isEmpty { return "正在载入…" }
+            if let total = peopleTotal, total > people.count {
+                return "\(people.count) / \(total) 人"
+            }
+            return "\(people.count) 人"
+        }
         if isLoading && items.isEmpty { return "正在载入…" }
         guard let totalCount else { return "" }
         return DisplayFormat.count(totalCount)
@@ -353,6 +366,12 @@ final class AppModel {
         folderChildrenByParent = [:]
         expandedFolderIDs = []
         people = []
+        peopleTotal = nil
+        isLoadingPeople = false
+        isLoadingMorePeople = false
+        peopleHasMore = false
+        peopleNextOffset = 0
+        peopleLoadGeneration += 1
         favorites = []
         favoritesAvailable = true
         personCovers = [:]
@@ -396,11 +415,9 @@ final class AppModel {
         defer { isLoadingCatalogs = false }
 
         async let foldersTask = service.fetchFolders(parentID: nil, space: .team)
-        async let peopleTask = service.fetchPeople(space: .team)
         async let albumsTask = service.fetchAlbums()
 
         let rawRoots = (try? await foldersTask) ?? []
-        people = (try? await peopleTask) ?? []
         albums = ((try? await albumsTask) ?? []).sorted {
             $0.name.localizedStandardCompare($1.name) == .orderedAscending
         }
@@ -482,10 +499,6 @@ final class AppModel {
         }
     }
 
-    func replacePeople(_ people: [PhotoPerson]) {
-        self.people = people
-    }
-
     // MARK: - Navigation
 
     var isFolderScope: Bool {
@@ -538,13 +551,22 @@ final class AppModel {
             showPeopleGallery = true
             screenTitle = "人物"
             currentScope = .timeline(space: .team)
+            loadGeneration += 1
             items = []
             totalCount = nil
-            Task {
-                if people.isEmpty, let service {
-                    people = (try? await service.fetchPeople(space: .team)) ?? []
-                }
-            }
+            errorMessage = nil
+            isLoading = false
+            isLoadingMore = false
+            hasMore = false
+            people = []
+            peopleTotal = nil
+            peopleNextOffset = 0
+            peopleHasMore = false
+            isLoadingMorePeople = false
+            personCovers = [:]
+            isLoadingPeople = true
+            peopleLoadGeneration += 1
+            Task { await reloadPeople() }
         case .timeline:
             configureScope(.timeline(space: .team), title: "所有照片")
         case .favorites:
@@ -603,13 +625,8 @@ final class AppModel {
         }
         switch selectionID {
         case .people:
-            guard let service, !isLoadingCatalogs else { return }
-            showToast("正在刷新人物…")
-            Task {
-                guard let refreshed = try? await service.fetchPeople(space: .team),
-                      selectionID == .people else { return }
-                people = refreshed
-            }
+            guard !isLoadingPeople else { return }
+            Task { await reloadPeople(showRefreshToast: true) }
         case .folder:
             reselectCurrentFolder()
         case .timeline, .favorites, .recentlyAdded, .media, .album, .person:
@@ -650,6 +667,84 @@ final class AppModel {
 
     func openPerson(_ person: PhotoPerson) {
         select(.person(id: person.id, name: person.displayName))
+    }
+
+    /// Loads the shared-space People catalog. The service issues the Photos
+    /// web client's count request before listing people with their thumbnail
+    /// cache keys.
+    func reloadPeople(showRefreshToast: Bool = false) async {
+        guard let service else { return }
+        peopleLoadGeneration += 1
+        let generation = peopleLoadGeneration
+        isLoadingPeople = true
+        isLoadingMorePeople = false
+        peopleHasMore = false
+        peopleNextOffset = 0
+        if showRefreshToast { showToast("正在刷新人物…") }
+        do {
+            let page = try await service.fetchPeople(space: .team)
+            guard generation == peopleLoadGeneration else { return }
+            people = page.people
+            peopleTotal = page.total
+            peopleNextOffset = page.people.count
+            updatePeopleHasMore(after: page.people, nextOffset: peopleNextOffset)
+            personCovers = [:]
+            isLoadingPeople = false
+        } catch {
+            guard generation == peopleLoadGeneration else { return }
+            isLoadingPeople = false
+            if selectionID == .people {
+                errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    /// Appends the next 100-person page. The People gallery calls this when
+    /// its last visible card appears; a generation check prevents a page from
+    /// landing after the menu was refreshed or re-selected.
+    func loadMorePeople() async {
+        guard let service, !isLoadingPeople, !isLoadingMorePeople, peopleHasMore else {
+            return
+        }
+        let generation = peopleLoadGeneration
+        let offset = peopleNextOffset
+        isLoadingMorePeople = true
+        do {
+            let nextPage = try await service.fetchPeoplePage(
+                space: .team, offset: offset, limit: peoplePageSize
+            )
+            guard generation == peopleLoadGeneration else { return }
+            let existing = Set(people.map(\.id))
+            let fresh = nextPage.filter { !existing.contains($0.id) }
+            people.append(contentsOf: fresh)
+            peopleNextOffset = offset + nextPage.count
+            updatePeopleHasMore(after: nextPage, nextOffset: peopleNextOffset)
+            if !nextPage.isEmpty && fresh.isEmpty {
+                // Do not keep requesting the same page if the server ignores
+                // the offset and returns only people already shown.
+                peopleHasMore = false
+            }
+            isLoadingMorePeople = false
+        } catch {
+            guard generation == peopleLoadGeneration else { return }
+            isLoadingMorePeople = false
+            peopleHasMore = false
+            if selectionID == .people {
+                errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    private func updatePeopleHasMore(after page: [PhotoPerson], nextOffset: Int) {
+        guard !page.isEmpty, page.count >= peoplePageSize else {
+            peopleHasMore = false
+            return
+        }
+        if let total = peopleTotal {
+            peopleHasMore = nextOffset < total
+        } else {
+            peopleHasMore = true
+        }
     }
 
     // MARK: - Loading
@@ -795,7 +890,11 @@ final class AppModel {
             if let service {
                 await loadFavorites(using: service)
             }
-            await reloadCurrentFolderOrPage()
+            if showPeopleGallery {
+                await reloadPeople()
+            } else {
+                await reloadCurrentFolderOrPage()
+            }
             refreshCacheUsage()
             showToast("已刷新")
         }
@@ -1006,22 +1105,17 @@ final class AppModel {
     // MARK: - Album/person covers
 
     func coverImage(for person: PhotoPerson, forceRetry: Bool = false) async -> NSImage? {
-        if let image = personCovers[person.id] { return image }
-        guard let service, let store else { return nil }
-        let item: PhotoItem?
-        if let cover = person.cover {
-            item = cover
-        } else {
-            item = try? await service.fetchItems(
-                scope: .person(id: person.id, name: person.displayName, space: .team),
-                offset: 0, limit: 1
-            ).items.first
-        }
-        guard let item,
-              let image = await store.image(for: item, size: .small,
+        let key = personCoverKey(person)
+        if let image = personCovers[key] { return image }
+        guard let store,
+              let image = await store.image(for: person, space: .team,
                                             forceRetry: forceRetry) else { return nil }
-        personCovers[person.id] = image
+        personCovers[key] = image
         return image
+    }
+
+    private func personCoverKey(_ person: PhotoPerson) -> String {
+        "\(person.id)-\(person.thumbnailCacheKey ?? "none")"
     }
 
     // MARK: - Viewer

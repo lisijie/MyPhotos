@@ -963,6 +963,125 @@ final class SynologyServiceHTTPTests: XCTestCase {
         XCTAssertEqual(legacyCalls, 2)
     }
 
+    func testPeopleCountListAndPersonThumbnailRequests() async throws {
+        var personRequests: [(method: String, params: [String: String])] = []
+        var thumbnailParams: [String: String] = [:]
+        var thumbnailPath: String?
+        var thumbnailCalls = 0
+
+        let people: [[String: Any]] = [
+            [
+                "id": 2277,
+                "name": "小满",
+                "item_count": 12,
+                "cover": 42,
+                "show": true,
+                "additional": [
+                    "thumbnail": ["cache_key": "52387_1627687749"],
+                ],
+            ],
+            [
+                "id": 2278,
+                "name": "阿哲",
+                "item_count": 3,
+                "show": true,
+                "additional": [
+                    "thumbnail": ["cache_key": "52388_1627687750"],
+                ],
+            ],
+        ]
+
+        MockURLProtocol.handler = { request in
+            let params = MockURLProtocol.queryItems(request)
+            if request.url?.path.hasSuffix("/auth.cgi") == true {
+                return MockURLProtocol.json(self.loginSuccess(), for: request)
+            }
+            if MockURLProtocol.isWebThumbnail(request) {
+                thumbnailCalls += 1
+                thumbnailPath = request.url?.path
+                thumbnailParams = params
+                return MockURLProtocol.binary(self.jpeg, for: request)
+            }
+            switch params["api"] {
+            case "SYNO.Foto.Browse.Item":
+                // Login probe.
+                return MockURLProtocol.json(
+                    self.listResponse([self.itemJSON(id: 1, filename: "PROBE.JPG")]),
+                    for: request
+                )
+            case "SYNO.FotoTeam.Browse.Person":
+                let method = params["method"] ?? ""
+                personRequests.append((method, params))
+                if method == "count" {
+                    return MockURLProtocol.json(
+                        ["success": true, "data": ["count": people.count]],
+                        for: request
+                    )
+                }
+                if method == "list" {
+                    return MockURLProtocol.json(
+                        ["success": true, "data": ["list": people]],
+                        for: request
+                    )
+                }
+                return MockURLProtocol.json(["success": false, "error": ["code": 103]],
+                                            for: request)
+            default:
+                return MockURLProtocol.json(["success": false, "error": ["code": 102]],
+                                            for: request)
+            }
+        }
+
+        let service = try makeService()
+        try await service.authenticate()
+        let page = try await service.fetchPeople(space: .team)
+
+        XCTAssertEqual(page.total, 2)
+        XCTAssertEqual(page.people.count, 2)
+        XCTAssertEqual(page.people.first?.thumbnailCacheKey, "52387_1627687749")
+        XCTAssertEqual(personRequests.map(\.method), ["count", "list"])
+
+        let countParams = try XCTUnwrap(personRequests.first?.params)
+        XCTAssertEqual(countParams["api"], "SYNO.FotoTeam.Browse.Person")
+        XCTAssertEqual(countParams["version"], "1")
+        XCTAssertEqual(countParams["show_more"], "true")
+        XCTAssertEqual(countParams["show_hidden"], "false")
+
+        let listParams = try XCTUnwrap(personRequests.last?.params)
+        XCTAssertEqual(listParams["api"], "SYNO.FotoTeam.Browse.Person")
+        XCTAssertEqual(listParams["version"], "1")
+        XCTAssertEqual(listParams["additional"], "[\"thumbnail\"]")
+        XCTAssertEqual(listParams["offset"], "0")
+        XCTAssertEqual(listParams["limit"], "100")
+        XCTAssertEqual(listParams["show_more"], "false")
+        XCTAssertEqual(listParams["show_hidden"], "false")
+
+        let nextPage = try await service.fetchPeoplePage(space: .team, offset: 100, limit: 100)
+        XCTAssertEqual(nextPage.count, 2)
+        XCTAssertEqual(personRequests.map(\.method), ["count", "list", "list"])
+        let nextParams = try XCTUnwrap(personRequests.last?.params)
+        XCTAssertEqual(nextParams["api"], "SYNO.FotoTeam.Browse.Person")
+        XCTAssertEqual(nextParams["version"], "1")
+        XCTAssertEqual(nextParams["additional"], "[\"thumbnail\"]")
+        XCTAssertEqual(nextParams["offset"], "100")
+        XCTAssertEqual(nextParams["limit"], "100")
+        XCTAssertEqual(nextParams["show_more"], "false")
+        XCTAssertEqual(nextParams["show_hidden"], "false")
+
+        let person = try XCTUnwrap(page.people.first)
+        let thumbnail = try await service.personThumbnailData(for: person, space: .team)
+        XCTAssertEqual(thumbnail, jpeg)
+        XCTAssertEqual(thumbnailCalls, 1)
+        XCTAssertEqual(thumbnailPath, "/synofoto/api/v2/t/Thumbnail/get")
+        XCTAssertEqual(thumbnailParams["id"], "2277")
+        XCTAssertEqual(thumbnailParams["cache_key"], "\"52387_1627687749\"")
+        XCTAssertEqual(thumbnailParams["type"], "\"person\"")
+        XCTAssertEqual(thumbnailParams["SynoToken"], "TOKEN123")
+        XCTAssertNil(thumbnailParams["size"])
+        XCTAssertNil(thumbnailParams["album_id"])
+        XCTAssertNil(thumbnailParams["_sid"])
+    }
+
     func testFoldersUseVersionTwoAndSupportChildren() async throws {
         var folderVersions: [String] = []
         var folderMethods: [String] = []

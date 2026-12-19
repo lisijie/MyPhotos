@@ -140,9 +140,12 @@ final class DemoServiceTests: XCTestCase {
 
     func testPeople() async throws {
         let service = makeService()
-        let people = try await service.fetchPeople(space: .personal)
-        XCTAssertEqual(people.count, 5)
-        let person = try XCTUnwrap(people.first)
+        let peoplePage = try await service.fetchPeople(space: .personal)
+        XCTAssertEqual(peoplePage.people.count, 5)
+        XCTAssertEqual(peoplePage.total, 5)
+        let nextPage = try await service.fetchPeoplePage(space: .personal, offset: 2, limit: 2)
+        XCTAssertEqual(nextPage.map(\.id), peoplePage.people.dropFirst(2).prefix(2).map(\.id))
+        let person = try XCTUnwrap(peoplePage.people.first)
         let page = try await service.fetchItems(
             scope: .person(id: person.id, name: person.displayName, space: .personal),
             offset: 0, limit: 500

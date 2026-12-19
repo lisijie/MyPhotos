@@ -158,11 +158,13 @@ final class PhotoItemDecodingTests: XCTestCase {
         XCTAssertEqual(folder.parentID, 74)
 
         let personJSON = """
-        {"id": 700, "name": "小满", "item_count": "12", "cover": 42}
+        {"id": 700, "name": "小满", "item_count": "12", "cover": 42,
+         "additional": {"thumbnail": {"cache_key": "52387_1627687749"}}}
         """.data(using: .utf8)!
         let person = try JSONDecoder.synology().decode(PhotoPerson.self, from: personJSON)
         XCTAssertEqual(person.displayName, "小满")
         XCTAssertEqual(person.itemCount, 12)
         XCTAssertEqual(person.coverID, 42)
+        XCTAssertEqual(person.thumbnailCacheKey, "52387_1627687749")
     }
 }
