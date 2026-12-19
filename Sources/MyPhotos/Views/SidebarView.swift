@@ -97,9 +97,13 @@ struct SidebarView: View {
         Binding(
             get: { model.selectionID },
             set: { newValue in
-                if let newValue {
-                    model.select(newValue)
+                guard let newValue else { return }
+
+                if model.isViewerOpen {
+                    model.closeViewer()
                 }
+
+                model.select(newValue)
             }
         )
     }
@@ -167,7 +171,6 @@ private struct MenuSidebarRow<Content: View>: View {
             }
         }
         .tag(item)
-        .dismissViewerOnTap(model)
     }
 }
 
