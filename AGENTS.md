@@ -17,8 +17,8 @@ directly as a SwiftPM executable.
   - `MyPhotosCore` (`Sources/MyPhotosCore`) — models, Synology API client, demo
     service, thumbnail cache, grouping. Fully testable.
   - `MyPhotos` (`Sources/MyPhotos`) — SwiftUI/AppKit application.
-- Tests: `Tests/MyPhotosCoreTests` (59 XCTest cases) and `Tests/MyPhotosAppTests`
-  (3 XCTest cases) at the time of writing.
+- Tests: `Tests/MyPhotosCoreTests` (62 XCTest cases) and `Tests/MyPhotosAppTests`
+  (4 XCTest cases) at the time of writing.
 - No third-party dependencies.
 
 ## First rules
@@ -103,6 +103,7 @@ direct `swift` invocations.
 | `Tests/MyPhotosCoreTests/SynologyServiceHTTPTests.swift` | Mocked NAS HTTP contracts; update when request shapes/versions change. |
 | `Tests/MyPhotosAppTests/FolderBrowseTests.swift` | AppModel regression: selecting a folder loads only its own photos and immediate children. |
 | `Tests/MyPhotosAppTests/MenuBrowseTests.swift` | AppModel regression: menu switches clear old items, and repeated menu clicks reload. |
+| `Tests/MyPhotosAppTests/SlideshowTests.swift` | AppModel regression: slideshow skips videos, auto-loads the next page, pauses, and stops on close. |
 | `docs/API.md` | Complete inventory of app requests: endpoint, version, method, parameters, triggers. |
 
 `PhotoLibraryService` is the seam between the app and either `SynologyService` or
@@ -119,7 +120,8 @@ add an HTTP test (and demo behavior where meaningful).
 4. The grid asks `ThumbnailStore` for images. The viewer first uses a `.large`
    thumbnail, then progressively loads an original image.
 5. Viewer navigation keeps a `ViewerSession` (items + index). Selection is synchronized
-   when the viewer opens or moves.
+   when the viewer opens or moves. Slideshow uses one sleeping task and advances the
+   same viewer every 5 seconds through photos only.
 
 Key state:
 
@@ -167,6 +169,7 @@ Browsing:
 - Media filters use item list parameters; do not add unsupported `sort_by`.
 - Team timeline `Browse.Item` responses have no `total`/`count`; keep paging based
   on page fullness and hide the toolbar count instead of showing the loaded count.
+- Folder items request `sort_by=takentime` and `sort_direction=asc` (oldest first).
 
 Images and video:
 
@@ -228,6 +231,10 @@ Error handling:
   803 is surfaced with a permission-specific message.
 - `Host is down` / `NSURLErrorDomain -1004` in logs means the Mac cannot reach the
   NAS (sleep/Wi‑Fi/DSM down), not a stuck image loader.
+- Authenticated requests treat DSM 106/107/119, folder 803, and HTTP 401/403 as
+  session-expiry candidates: share one fresh login, then replay the request once.
+  A web-thumbnail 403 first gets its normal route fallbacks; if every route fails
+  it still reaches the outer re-login. Fallback loops must not start extra logins.
 - Page load failures show `errorMessage`; viewer image failures show a retry state.
   Do not silently leave an infinite `ProgressView`.
 - Image GETs (thumbnail/download) retry once on session errors 106/107/119 and 803 via
@@ -336,6 +343,13 @@ Error handling:
   nil so zoom/pan/double-click gestures reach SwiftUI.
 - Photo name/date/location live only in the info panel, not the viewer toolbar.
 - Filmstrip is optional; viewer arrows and keyboard navigation use `ViewerSession`.
+- Slideshow is photos-only and advances the normal viewer every 5 seconds via one
+  sleeping task, not a polling timer. It starts from the current photo via the
+  toolbar button or `P`, skips videos, and pauses/resumes with `P`. At the end of
+  loaded items it calls `loadMore()` and continues; after the final page it stops
+  and shows “幻灯片播放结束”. Closing the viewer cancels the task. It uses the
+  normal viewer image path (`.large` thumbnail, then original), with no extra
+  prefetch or dedicated cache.
 - Viewer image loading:
   - Show a large `.large` thumbnail first.
   - Then load original.
@@ -425,7 +439,7 @@ the Synology layer:
 - Verify album add/remove/rename/delete request shapes.
 - Do not make tests depend on a live NAS or mutate real data.
 
-Current test count is 62 (59 core + 3 app). If you add tests, update the count
+Current test count is 66 (62 core + 4 app). If you add tests, update the count
 in `README.md` and the test section here.
 
 ## Packaging and release

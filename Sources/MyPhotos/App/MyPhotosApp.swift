@@ -38,6 +38,12 @@ struct AppCommands: Commands {
             .keyboardShortcut(.return, modifiers: .command)
             .disabled(!hasSelection)
 
+            Button(model.isSlideshowPlaying ? "暂停幻灯片" : "播放幻灯片") {
+                model.toggleSlideshow()
+            }
+            .keyboardShortcut("p", modifiers: [.command, .option])
+            .disabled(model.viewer == nil)
+
             Button("显示信息") {
                 model.toggleInspector()
             }

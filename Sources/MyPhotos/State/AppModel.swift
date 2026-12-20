@@ -99,6 +99,7 @@ final class AppModel {
     var viewer: ViewerSession?
     var viewerInfoVisible = false
     var viewerFilmstripVisible = true
+    private(set) var isSlideshowPlaying = false
     private(set) var viewerRequestToken = 0
     private(set) var pendingDeleteItems: [PhotoItem] = []
     private(set) var isDeleting = false
@@ -122,7 +123,11 @@ final class AppModel {
     private var peopleNextOffset = 0
     private var searchTask: Task<Void, Never>?
     private var toastTask: Task<Void, Never>?
-    private let pageSize = 200
+    private var slideshowTask: Task<Void, Never>?
+    /// Internal so the AppModel regression tests can exercise page boundaries
+    /// without waiting five seconds per photo.
+    var slideshowIntervalNanoseconds: UInt64 = 5_000_000_000
+    var pageSize = 200
     private let peoplePageSize = 100
 
     init() {
@@ -375,6 +380,7 @@ final class AppModel {
         favorites = []
         favoritesAvailable = true
         personCovers = [:]
+        pauseSlideshow()
         viewer = nil
         searchText = ""
         isSearchActive = false
@@ -872,6 +878,7 @@ final class AppModel {
     /// every image request stuck on "照片加载失败".
     func handleLoginRequired(message: String) {
         guard sessionState == .ready, !isDemo else { return }
+        pauseSlideshow()
         viewer = nil
         searchText = ""
         isSearchActive = false
@@ -1122,6 +1129,7 @@ final class AppModel {
 
     func openViewer(_ item: PhotoItem) {
         guard let index = items.firstIndex(where: { $0.stableKey == item.stableKey }) else { return }
+        pauseSlideshow()
         selection = [item.stableKey]
         lastSelectedKey = item.stableKey
         viewer = ViewerSession(items: items, index: index)
@@ -1141,7 +1149,7 @@ final class AppModel {
     }
 
     func viewerNext() {
-        guard var session = viewer else { return }
+        guard let session = viewer else { return }
         guard session.index + 1 < session.items.count else {
             if hasMore {
                 Task {
@@ -1150,21 +1158,120 @@ final class AppModel {
                         updated.items = items
                         viewer = updated
                     }
+                    restartSlideshowTimerIfNeeded()
                 }
             }
             return
         }
-        session.index += 1
-        viewer = session
-        if let item = session.current {
-            selection = [item.stableKey]
-            lastSelectedKey = item.stableKey
-        }
+        moveViewer(to: session.index + 1)
+        restartSlideshowTimerIfNeeded()
     }
 
     func viewerPrevious() {
-        guard var session = viewer, session.index > 0 else { return }
-        session.index -= 1
+        guard let session = viewer, session.index > 0 else { return }
+        moveViewer(to: session.index - 1)
+        restartSlideshowTimerIfNeeded()
+    }
+
+    func showViewerItem(_ item: PhotoItem) {
+        guard let session = viewer,
+              let index = session.items.firstIndex(where: { $0.stableKey == item.stableKey }) else { return }
+        moveViewer(to: index)
+        restartSlideshowTimerIfNeeded()
+    }
+
+    func closeViewer() {
+        pauseSlideshow()
+        viewer = nil
+    }
+
+    // MARK: - Slideshow
+
+    func toggleSlideshow() {
+        if isSlideshowPlaying {
+            pauseSlideshow()
+        } else {
+            startSlideshow()
+        }
+    }
+
+    func startSlideshow() {
+        guard viewer != nil else { return }
+        guard let current = viewerItem, !current.isVideo else {
+            showToast("幻灯片只播放照片")
+            return
+        }
+        guard !isSlideshowPlaying else { return }
+        isSlideshowPlaying = true
+        scheduleSlideshowTick()
+    }
+
+    func pauseSlideshow() {
+        slideshowTask?.cancel()
+        slideshowTask = nil
+        isSlideshowPlaying = false
+    }
+
+    private func restartSlideshowTimerIfNeeded() {
+        guard isSlideshowPlaying else { return }
+        scheduleSlideshowTick()
+    }
+
+    /// One sleeping task drives the slideshow; it does not run a polling timer.
+    /// Each tick advances the existing viewer, so it uses the same image
+    /// loading/caching path as manually browsing photos.
+    private func scheduleSlideshowTick() {
+        slideshowTask?.cancel()
+        let interval = slideshowIntervalNanoseconds
+        slideshowTask = Task { [weak self] in
+            while !Task.isCancelled {
+                do {
+                    try await Task.sleep(nanoseconds: interval)
+                } catch {
+                    return
+                }
+                guard let self, self.isSlideshowPlaying else { return }
+                await self.advanceSlideshow()
+            }
+        }
+    }
+
+    private func advanceSlideshow() async {
+        guard isSlideshowPlaying, let session = viewer else { return }
+        if let next = nextPhotoIndex(after: session.index, in: session.items) {
+            moveViewer(to: next)
+            return
+        }
+
+        guard hasMore else {
+            endSlideshow()
+            return
+        }
+
+        let previousCount = items.count
+        await loadMore()
+        guard isSlideshowPlaying, var updated = viewer else { return }
+        if items.count > previousCount {
+            updated.items = items
+            viewer = updated
+            if let next = nextPhotoIndex(after: updated.index, in: updated.items) {
+                moveViewer(to: next)
+                return
+            }
+        }
+        if !hasMore {
+            endSlideshow()
+        }
+    }
+
+    private func nextPhotoIndex(after index: Int, in list: [PhotoItem]) -> Int? {
+        guard index + 1 < list.count else { return nil }
+        return list[(index + 1)...].firstIndex { !$0.isVideo }
+    }
+
+    private func moveViewer(to index: Int) {
+        guard var session = viewer, session.items.indices.contains(index) else { return }
+        session.index = index
         viewer = session
         if let item = session.current {
             selection = [item.stableKey]
@@ -1172,15 +1279,9 @@ final class AppModel {
         }
     }
 
-    func showViewerItem(_ item: PhotoItem) {
-        guard var session = viewer,
-              let index = session.items.firstIndex(where: { $0.stableKey == item.stableKey }) else { return }
-        session.index = index
-        viewer = session
-    }
-
-    func closeViewer() {
-        viewer = nil
+    private func endSlideshow() {
+        pauseSlideshow()
+        showToast("幻灯片播放结束")
     }
 
     func toggleViewerFavorite() {
@@ -1408,6 +1509,7 @@ final class AppModel {
             if let session = viewer {
                 let remaining = session.items.filter { !keys.contains($0.stableKey) }
                 if remaining.isEmpty {
+                    pauseSlideshow()
                     viewer = nil
                 } else {
                     let index = min(session.index, remaining.count - 1)

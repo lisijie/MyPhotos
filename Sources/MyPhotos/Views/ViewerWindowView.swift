@@ -98,6 +98,10 @@ struct ViewerWindowView: View {
                         model.toggleViewerFavorite()
                         return true
                     }
+                    if characters == "p" {
+                        model.toggleSlideshow()
+                        return true
+                    }
                     return false
                 }
             }

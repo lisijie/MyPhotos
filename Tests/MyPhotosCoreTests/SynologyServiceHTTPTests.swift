@@ -315,6 +315,53 @@ final class SynologyServiceHTTPTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(loginCount, 2)
     }
 
+    func testHTTP401TriggersReloginAndRetriesList() async throws {
+        var loginCount = 0
+        var listCalls = 0
+        var listCookies: [String] = []
+        MockURLProtocol.handler = { request in
+            let params = MockURLProtocol.queryItems(request)
+            if request.url?.path.hasSuffix("/auth.cgi") == true {
+                loginCount += 1
+                return MockURLProtocol.json(
+                    self.loginSuccess(sid: "SID\(loginCount)", token: "TOKEN\(loginCount)"),
+                    for: request
+                )
+            }
+            if params["api"] == "SYNO.Foto.Browse.Item" {
+                return MockURLProtocol.json(
+                    self.listResponse([self.itemJSON(id: 1, filename: "PROBE.JPG")]),
+                    for: request
+                )
+            }
+            if params["api"] == "SYNO.FotoTeam.Browse.Item" {
+                listCalls += 1
+                listCookies.append(request.value(forHTTPHeaderField: "Cookie") ?? "")
+                if listCalls == 1 {
+                    return MockURLProtocol.json(
+                        ["success": false, "error": ["code": 119]],
+                        for: request,
+                        status: 401
+                    )
+                }
+                return MockURLProtocol.json(
+                    self.listResponse([self.itemJSON(id: 9, filename: "C.JPG")]),
+                    for: request
+                )
+            }
+            return MockURLProtocol.json(["success": false, "error": ["code": 102]], for: request)
+        }
+
+        let service = try makeService()
+        try await service.authenticate()
+        let page = try await service.fetchItems(scope: .timeline(space: .team),
+                                                offset: 0, limit: 10)
+        XCTAssertEqual(page.items.map(\.id), [9])
+        XCTAssertEqual(listCalls, 2)
+        XCTAssertEqual(loginCount, 2)
+        XCTAssertEqual(listCookies, ["id=SID1", "id=SID2"])
+    }
+
     func testFolder803AfterRebootReauthenticatesAndRetries() async throws {
         var loginCount = 0
         var childListCalls = 0
@@ -449,6 +496,45 @@ final class SynologyServiceHTTPTests: XCTestCase {
             default:
                 return MockURLProtocol.json(["success": false, "error": ["code": 102]], for: request)
             }
+        }
+
+        let service = try makeService()
+        try await service.authenticate()
+        let item = PhotoItem(id: 55, filename: "D.JPG",
+                             time: Date(timeIntervalSince1970: 1_700_000_000))
+        let data = try await service.thumbnailData(for: item, size: .medium)
+        XCTAssertEqual(data, jpeg)
+        XCTAssertEqual(thumbnailCalls, 2)
+        XCTAssertEqual(loginCount, 2)
+    }
+
+    func testThumbnailHTTP401ReloginsAndRetries() async throws {
+        var loginCount = 0
+        var thumbnailCalls = 0
+        MockURLProtocol.handler = { request in
+            let params = MockURLProtocol.queryItems(request)
+            if request.url?.path.hasSuffix("/auth.cgi") == true {
+                loginCount += 1
+                return MockURLProtocol.json(self.loginSuccess(), for: request)
+            }
+            if MockURLProtocol.isWebThumbnail(request) {
+                thumbnailCalls += 1
+                if thumbnailCalls == 1 {
+                    return MockURLProtocol.json(
+                        ["success": false, "error": ["code": 119]],
+                        for: request,
+                        status: 401
+                    )
+                }
+                return MockURLProtocol.binary(self.jpeg, for: request)
+            }
+            if params["api"] == "SYNO.Foto.Browse.Item" {
+                return MockURLProtocol.json(
+                    self.listResponse([self.itemJSON(id: 1, filename: "PROBE.JPG")]),
+                    for: request
+                )
+            }
+            return MockURLProtocol.json(["success": false, "error": ["code": 102]], for: request)
         }
 
         let service = try makeService()
@@ -1114,6 +1200,49 @@ final class SynologyServiceHTTPTests: XCTestCase {
         XCTAssertEqual(folderVersions, ["2", "2"])
         XCTAssertEqual(folderMethods, ["list_parents", "list"])
         XCTAssertEqual(folderSortBy, [nil, nil])
+    }
+
+    func testFolderItemsRequestAscendingTakentime() async throws {
+        var itemCalls = 0
+        var itemParams: [String: String] = [:]
+        MockURLProtocol.handler = { request in
+            let params = MockURLProtocol.queryItems(request)
+            if request.url?.path.hasSuffix("/auth.cgi") == true {
+                return MockURLProtocol.json(self.loginSuccess(), for: request)
+            }
+            if params["api"] == "SYNO.Foto.Browse.Item" {
+                return MockURLProtocol.json(
+                    self.listResponse([self.itemJSON(id: 1, filename: "PROBE.JPG")]),
+                    for: request
+                )
+            }
+            if params["api"] == "SYNO.FotoTeam.Browse.Item" {
+                itemCalls += 1
+                itemParams = params
+                return MockURLProtocol.json(
+                    self.listResponse([
+                        self.itemJSON(id: 401, filename: "OLD.JPG"),
+                        self.itemJSON(id: 402, filename: "NEW.JPG"),
+                    ]),
+                    for: request
+                )
+            }
+            return MockURLProtocol.json(["success": false, "error": ["code": 102]], for: request)
+        }
+
+        let service = try makeService()
+        try await service.authenticate()
+        let page = try await service.fetchItems(
+            scope: .folder(id: 1542, name: "2016年", space: .team),
+            offset: 0, limit: 200
+        )
+        XCTAssertEqual(page.items.map(\.id), [401, 402])
+        XCTAssertEqual(itemCalls, 1)
+        XCTAssertEqual(itemParams["folder_id"], "1542")
+        XCTAssertEqual(itemParams["sort_by"], "takentime")
+        XCTAssertEqual(itemParams["sort_direction"], "asc")
+        XCTAssertEqual(itemParams["offset"], "0")
+        XCTAssertEqual(itemParams["limit"], "200")
     }
 
     func testTeamFavoritesUseBrowseItemV7() async throws {

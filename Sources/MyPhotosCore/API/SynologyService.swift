@@ -306,7 +306,7 @@ public actor SynologyService: PhotoLibraryService {
         case .folder(let id, _, let space):
             return try await listPage(
                 api: "\(space.apiPrefix).Browse.Item", space: space,
-                params: ["folder_id": String(id), "sort_by": "takentime", "sort_direction": "desc"],
+                params: ["folder_id": String(id), "sort_by": "takentime", "sort_direction": "asc"],
                 offset: offset, limit: limit
             )
         case .person(let id, _, let space):
@@ -367,6 +367,7 @@ public actor SynologyService: PhotoLibraryService {
                 )
                 return
             } catch {
+                if Self.needsSessionRefresh(error) { throw error }
                 lastError = error
             }
         }
@@ -395,6 +396,7 @@ public actor SynologyService: PhotoLibraryService {
                 )
                 return
             } catch {
+                if Self.needsSessionRefresh(error) { throw error }
                 lastError = error
             }
         }
@@ -412,6 +414,7 @@ public actor SynologyService: PhotoLibraryService {
                 params: ["version": "1", "id": String(albumID), "name": trimmed]
             )
         } catch {
+            if Self.needsSessionRefresh(error) { throw error }
             try await apiSuccess(
                 api: "SYNO.Foto.Browse.Album", method: "set_name",
                 params: ["version": "1", "id": String(albumID), "name": quoted]
@@ -560,6 +563,7 @@ public actor SynologyService: PhotoLibraryService {
                 }
                 if payload == nil { payload = candidate }
             } catch {
+                if Self.needsSessionRefresh(error) { throw error }
                 lastError = error
             }
         }
@@ -602,6 +606,7 @@ public actor SynologyService: PhotoLibraryService {
                     favoriteCache[space] = ids
                     return ids
                 } catch {
+                    if Self.needsSessionRefresh(error) { throw error }
                     lastError = error
                 }
             }
@@ -734,7 +739,8 @@ public actor SynologyService: PhotoLibraryService {
     public func thumbnailData(for item: PhotoItem, size: ThumbnailSize) async throws -> Data {
         do {
             return try await thumbnailDataOnce(for: item, size: size)
-        } catch let error as DSMServerError where error.canRetryAfterReauthentication {
+        } catch {
+            guard Self.needsSessionRefresh(error) else { throw error }
             try await refreshSessionOrNotify()
             return try await thumbnailDataOnce(for: item, size: size)
         }
@@ -745,7 +751,8 @@ public actor SynologyService: PhotoLibraryService {
     public func personThumbnailData(for person: PhotoPerson, space: PhotoSpace) async throws -> Data {
         do {
             return try await personThumbnailDataOnce(for: person, space: space)
-        } catch let error as DSMServerError where error.canRetryAfterReauthentication {
+        } catch {
+            guard Self.needsSessionRefresh(error) else { throw error }
             try await refreshSessionOrNotify()
             return try await personThumbnailDataOnce(for: person, space: space)
         }
@@ -787,9 +794,8 @@ public actor SynologyService: PhotoLibraryService {
                     let data = try await getData(url: url, api: api)
                     if Self.looksLikeImage(data) { return data }
                     webError = PhotoLibraryError.invalidResponse
-                } catch let error as DSMServerError where error.canRetryAfterReauthentication {
-                    throw error
                 } catch {
+                    if Self.isDefinitiveSessionExpiry(error) { throw error }
                     webError = error
                 }
             }
@@ -802,9 +808,8 @@ public actor SynologyService: PhotoLibraryService {
             let data = try await legacyThumbnailData(for: item, size: size)
             webThumbnailRouteUnavailable = true
             return data
-        } catch let error as DSMServerError where error.canRetryAfterReauthentication {
-            throw error
         } catch {
+            if Self.isDefinitiveSessionExpiry(error) { throw error }
             throw webError ?? error
         }
     }
@@ -840,9 +845,8 @@ public actor SynologyService: PhotoLibraryService {
                     let data = try await getData(url: url, api: api)
                     if Self.looksLikeImage(data) { return data }
                     lastError = PhotoLibraryError.invalidResponse
-                } catch let error as DSMServerError where error.canRetryAfterReauthentication {
-                    throw error
                 } catch {
+                    if Self.isDefinitiveSessionExpiry(error) { throw error }
                     lastError = error
                 }
             }
@@ -920,7 +924,8 @@ public actor SynologyService: PhotoLibraryService {
     public func originalData(for item: PhotoItem) async throws -> Data {
         do {
             return try await originalDataOnce(for: item)
-        } catch let error as DSMServerError where error.canRetryAfterReauthentication {
+        } catch {
+            guard Self.needsSessionRefresh(error) else { throw error }
             try await refreshSessionOrNotify()
             return try await originalDataOnce(for: item)
         }
@@ -1134,6 +1139,32 @@ public actor SynologyService: PhotoLibraryService {
         }
     }
 
+    /// Session expiry can arrive either as a DSM error envelope (106/107/119
+    /// and the folder-specific 803) or as an HTTP authentication failure from
+    /// a gateway/web route. Both are eligible for one fresh login and retry.
+    private static func isDefinitiveSessionExpiry(_ error: Error) -> Bool {
+        if let error = error as? DSMServerError {
+            return error.canRetryAfterReauthentication
+        }
+        if let error = error as? SynologyAuthError,
+           case .http(let status) = error {
+            return status == 401
+        }
+        return false
+    }
+
+    private static func needsSessionRefresh(_ error: Error) -> Bool {
+        if isDefinitiveSessionExpiry(error) { return true }
+        if let error = error as? SynologyAuthError,
+           case .http(let status) = error {
+            // 403 can also be a real route permission failure. It is only
+            // treated as an expired session at the outer public-call boundary,
+            // after route fallbacks have had a chance to succeed.
+            return status == 403
+        }
+        return false
+    }
+
     private func apiData<T: Decodable>(api: String, method: String,
                                        params: [String: String] = [:],
                                        retryAuth: Bool = true) async throws -> T {
@@ -1142,7 +1173,14 @@ public actor SynologyService: PhotoLibraryService {
         let version = params["version"] ?? "1"
         let url = entryURL(root: root, api: api, version: version, method: method)
 
-        let data = try await post(url, params: params, authorized: true)
+        let data: Data
+        do {
+            data = try await post(url, params: params, authorized: true)
+        } catch {
+            guard retryAuth, Self.needsSessionRefresh(error) else { throw error }
+            try await refreshSessionOrNotify()
+            return try await apiData(api: api, method: method, params: params, retryAuth: false)
+        }
         let envelope: Envelope<T>
         do {
             envelope = try decoder.decode(Envelope<T>.self, from: data)
@@ -1205,15 +1243,9 @@ public actor SynologyService: PhotoLibraryService {
                 }
                 throw PhotoLibraryError.invalidResponse
             }
-            let code = envelope.error?.code ?? -1
-            if retryAuth, DSMServerError(code: code, api: api).canRetryAfterReauthentication {
-                try await refreshSessionOrNotify()
-                return try await apiDataGET(api: api, method: method,
-                                            params: params, retryAuth: false)
-            }
-            throw DSMServerError(code: code, api: api)
-        } catch let error as DSMServerError
-                    where retryAuth && error.canRetryAfterReauthentication {
+            throw DSMServerError(code: envelope.error?.code ?? -1, api: api)
+        } catch {
+            guard retryAuth, Self.needsSessionRefresh(error) else { throw error }
             try await refreshSessionOrNotify()
             return try await apiDataGET(api: api, method: method,
                                         params: params, retryAuth: false)
@@ -1226,15 +1258,15 @@ public actor SynologyService: PhotoLibraryService {
         let root = photoRoot ?? roots[0]
         let version = params["version"] ?? "1"
         let url = entryURL(root: root, api: api, version: version, method: method)
-        let data = try await post(url, params: params, authorized: true)
-        let envelope = try decoder.decode(SuccessEnvelope.self, from: data)
-        guard envelope.success == true else {
-            let code = envelope.error?.code ?? -1
-            if retryAuth, DSMServerError(code: code, api: api).canRetryAfterReauthentication {
-                try await refreshSessionOrNotify()
-                return try await apiSuccess(api: api, method: method, params: params, retryAuth: false)
-            }
-            throw DSMServerError(code: code, api: api)
+        do {
+            let data = try await post(url, params: params, authorized: true)
+            let envelope = try decoder.decode(SuccessEnvelope.self, from: data)
+            if envelope.success == true { return }
+            throw DSMServerError(code: envelope.error?.code ?? -1, api: api)
+        } catch {
+            guard retryAuth, Self.needsSessionRefresh(error) else { throw error }
+            try await refreshSessionOrNotify()
+            return try await apiSuccess(api: api, method: method, params: params, retryAuth: false)
         }
     }
 
@@ -1244,19 +1276,21 @@ public actor SynologyService: PhotoLibraryService {
         let root = photoRoot ?? roots[0]
         let version = params["version"] ?? "1"
         let url = entryURL(root: root, api: api, version: version, method: method)
-        let data = try await post(url, params: params, authorized: true)
-        if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-            let success = (json["success"] as? Bool) ?? ((json["success"] as? NSNumber)?.boolValue ?? false)
-            if !success {
-                let code = ((json["error"] as? [String: Any])?["code"] as? NSNumber)?.intValue ?? -1
-                if retryAuth, DSMServerError(code: code, api: api).canRetryAfterReauthentication {
-                    try await refreshSessionOrNotify()
-                    return try await apiRawData(api: api, method: method, params: params, retryAuth: false)
+        do {
+            let data = try await post(url, params: params, authorized: true)
+            if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                let success = (json["success"] as? Bool) ?? ((json["success"] as? NSNumber)?.boolValue ?? false)
+                if !success {
+                    let code = ((json["error"] as? [String: Any])?["code"] as? NSNumber)?.intValue ?? -1
+                    throw DSMServerError(code: code, api: api)
                 }
-                throw DSMServerError(code: code, api: api)
             }
+            return data
+        } catch {
+            guard retryAuth, Self.needsSessionRefresh(error) else { throw error }
+            try await refreshSessionOrNotify()
+            return try await apiRawData(api: api, method: method, params: params, retryAuth: false)
         }
-        return data
     }
 
     // MARK: - Helpers

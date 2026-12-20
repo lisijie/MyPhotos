@@ -196,22 +196,23 @@ offset=0&limit=1&additional=["thumbnail"]&_sid=<sid>
 
 ### 2.3 自动重新登录
 
-以下错误视为“可能需要重新登录”：
+以下响应视为“可能需要重新登录”：
 
-| 错误码 | 含义 |
+| 错误 | 含义 |
 |---|---|
-| `106` | 会话超时 |
-| `107` | 会话被中断（例如重复登录） |
-| `119` | 会话失效（sid 不存在） |
-| `803` | 共享空间文件夹无权限；**NAS 重启后旧会话也可能返回 803** |
+| 错误码 `106` | 会话超时 |
+| 错误码 `107` | 会话被中断（例如重复登录） |
+| 错误码 `119` | 会话失效（sid 不存在） |
+| 错误码 `803` | 共享空间文件夹无权限；**NAS 重启后旧会话也可能返回 803** |
+| HTTP `401` / `403` | 受保护接口的认证/授权失败；缩略图的候选前缀和旧路由先按既有逻辑回退，仍失败才重登 |
 
 JSON API 的 `apiData` / `apiDataGET` / `apiSuccess` / `apiRawData`，以及缩略图和原图的
 GET 请求，遇到上述错误会：
 
 1. 清空当前 `sid` / `synoToken` / `photoRoot`（`favoriteCache` 也清空）。
 2. 用相同账号密码再次调用 2.1 的登录接口，重新做入口探测。
-3. **只重放一次**原请求。重放时不再触发二次登录，因此不会循环。
-4. 重登后仍返回 `803`，显示“没有该共享空间文件夹的访问权限（代码 803）”。
+3. **只重放一次**原请求。重放、参数形状回退和路由回退都不再触发二次登录，因此不会循环。
+4. 重登后仍返回 `803`，显示“没有该共享空间文件夹的访问权限（代码 803）”；重登后 HTTP 401/403 仍存在，则按访问失败提示。
    如果重登需要 OTP、密码错误或账号被禁用，会通知应用回到登录界面；纯网络错误不会让用户登出。
 
 例外：`101` 的“精简 additional 再试一次”是列表接口自己的逻辑；搜索的引号/无引号关键词
@@ -286,7 +287,7 @@ offset=0&limit=500&id=<parentFolderID>
 api=SYNO.FotoTeam.Browse.Item&version=7&method=list
 folder_id=<folderID>
 sort_by=takentime
-sort_direction=desc
+sort_direction=asc
 offset=0
 limit=200
 additional=<常规 additional>
@@ -400,7 +401,7 @@ X-Syno-Token: <token>
 | 时间线 | `SYNO.FotoTeam.Browse.Item` | 无 |
 | 介质筛选 | `SYNO.FotoTeam.Browse.Item` | `type=photo` / `video` / `live` |
 | 人物照片 | `SYNO.FotoTeam.Browse.Item` | `person_id=<id>` |
-| 文件夹照片 | `SYNO.FotoTeam.Browse.Item` | `folder_id=<id>`、`sort_by=takentime`、`sort_direction=desc` |
+| 文件夹照片 | `SYNO.FotoTeam.Browse.Item` | `folder_id=<id>`、`sort_by=takentime`、`sort_direction=asc` |
 | 收藏页面 | `SYNO.FotoTeam.Browse.Item` | `favorite_only=true` |
 | 相册条目 | `SYNO.Foto.Browse.Item` | `album_id=<id>`、`sort_by="takentime"`、`sort_direction="asc"`、相册版 additional |
 | 搜索 | `SYNO.FotoTeam.Search.Search` v1 | GET，`keyword`、`additional=["thumbnail"]` |
@@ -730,7 +731,7 @@ body: id=<itemID>&_sid=<sid>
 | 界面/功能 | 触发时发出的请求 |
 |---|---|
 | 登录 / OTP | `SYNO.API.Auth` v6 `login`（`/auth.cgi`），成功后 `SYNO.Foto.Browse.Item` v1 入口探测 |
-| 自动重登 | 同上 `login`，随后重放触发 106/107/119/803 的请求一次 |
+| 自动重登 | 同上 `login`，随后重放触发 106/107/119/803 或 HTTP 401/403 的请求一次 |
 | 退出登录/切换账号 | `SYNO.API.Auth` v6 `logout` |
 | 启动/刷新 | Folder `list_parents`、Album `list`；然后 Favorites 列表、当前页面列表（人物只在点击“人物”时加载） |
 | 所有照片 | `SYNO.FotoTeam.Browse.Item` v7 `list` |
@@ -738,7 +739,7 @@ body: id=<itemID>&_sid=<sid>
 | 点击“人物”菜单 | 先 `SYNO.FotoTeam.Browse.Person` v1 `count`（`show_more=true`、`show_hidden=false`），再 v1 `list`（`additional=["thumbnail"]`、`offset=0`、`limit=100`、`show_more=false`、`show_hidden=false`）；人物网格滚动到底自动继续 v1 `list`（同样的参数，`offset` 每次加 100，不重复 count）；人物卡片逐张请求 `GET /synofoto/api/v2/t/Thumbnail/get`（`id=personID`、`type="person"`、`cache_key`，无 `size`） |
 | 点击人物 | `SYNO.FotoTeam.Browse.Item` v7 `list` + `person_id` |
 | 展开文件夹 | `SYNO.FotoTeam.Browse.Folder` v2 `list` + `id=<父目录>` |
-| 点击文件夹 | 并发 `Folder.list`（`id=<当前目录>`）+ `Team.Browse.Item.list`（`folder_id` / `sort_by=takentime` / `sort_direction=desc`，第一页 `limit=200`）；只展示直接子目录与本目录照片；滚动加载更多继续 offset 分页 |
+| 点击文件夹 | 并发 `Folder.list`（`id=<当前目录>`）+ `Team.Browse.Item.list`（`folder_id` / `sort_by=takentime` / `sort_direction=asc`，第一页 `limit=200`）；只展示直接子目录与本目录照片；滚动加载更多继续 offset 分页 |
 | 最近添加 | `SYNO.FotoTeam.Browse.RecentlyAdded` v6 `list` |
 | 搜索 | `SYNO.FotoTeam.Search.Search` v1 `list_item`，GET |
 | 相册列表 | `SYNO.Foto.Browse.Album` v5 `list` |
@@ -775,6 +776,7 @@ body: id=<itemID>&_sid=<sid>
 | `106` | 会话超时 → 自动重登并重试一次 |
 | `107` | 会话被中断 → 自动重登并重试一次 |
 | `119` | 会话失效 → 自动重登并重试一次 |
+| HTTP `401` / `403` | 受保护请求的认证/授权失败 → 重登并重试一次；缩略图路由先走既有回退 |
 | `803` | 共享空间文件夹无权限；NAS 重启后的旧会话也可能返回它 → 自动重登并重试一次，若仍 803 则提示权限不足 |
 | `400` / `401` / `402` | 账号密码错误 / 账号停用类错误（登录接口） |
 | `403` / `404` | 需要 OTP 或 OTP 无效（登录接口） |

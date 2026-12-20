@@ -181,6 +181,17 @@ struct MainLibraryView: View {
                 )
 
                 HStack(spacing: 5) {
+                if model.isViewerOpen {
+                    Button {
+                        model.toggleSlideshow()
+                    } label: {
+                        Image(systemName: model.isSlideshowPlaying
+                              ? "pause.rectangle" : "play.rectangle")
+                    }
+                    .help(model.isSlideshowPlaying
+                          ? "暂停幻灯片 (P)" : "播放幻灯片 (P)")
+                }
+
                 if model.isViewerOpen, model.favoritesAvailable {
                     Button {
                         model.toggleViewerFavorite()
