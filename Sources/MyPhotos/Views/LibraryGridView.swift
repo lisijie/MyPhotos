@@ -8,6 +8,7 @@ struct LibraryGridView: View {
     @Environment(\.colorScheme) private var colorScheme
 
     @State private var scrollPager = GridScrollPager()
+    @State private var lastVisibleItemKey: String?
 
     private let gridPadding: CGFloat = 18
 
@@ -45,14 +46,16 @@ struct LibraryGridView: View {
                             }
                         }
                         .padding(.top, 1)
-                        .background(GridScrollViewReader(pager: scrollPager))
+                        .background(GridScrollViewReader(pager: scrollPager) {
+                            noteUserScroll()
+                        })
                     }
                     .scrollIndicators(.automatic)
                     .onChange(of: model.selectionID) { _, _ in
                         scrollProxy.scrollTo("top", anchor: .top)
                     }
-                    .onChange(of: model.isSearchActive) { _, _ in
-                        scrollProxy.scrollTo("top", anchor: .top)
+                    .onChange(of: model.currentScope) { _, _ in
+                        lastVisibleItemKey = nil
                     }
                     .onChange(of: model.groupMode) { _, _ in
                         scrollProxy.scrollTo("top", anchor: .top)
@@ -86,9 +89,11 @@ struct LibraryGridView: View {
 
         switch event.keyCode {
         case 116:                                  // page up
+            noteUserScroll()
             scrollPager.page(up: true)
             return true
         case 121:                                  // page down
+            noteUserScroll()
             scrollPager.page(up: false)
             return true
         default:
@@ -118,11 +123,24 @@ struct LibraryGridView: View {
         guard targetIndex != currentIndex || model.selection.count != 1 else { return true }
 
         let item = ordered[targetIndex]
+        noteUserScroll()
         model.selectOnly(item)
         DispatchQueue.main.async {
             scrollProxy.scrollTo(item.stableKey, anchor: .center)
         }
         return true
+    }
+
+    /// A wheel, trackpad, or keyboard scroll resumes automatic bottom loading
+    /// after a delete. If the last loaded cell is already visible (deleting can
+    /// bring it in without a scroll), ask for the next page right away instead
+    /// of waiting for another onAppear that may never come.
+    private func noteUserScroll() {
+        model.noteListUserScroll()
+        if lastVisibleItemKey == model.items.last?.stableKey,
+           model.hasMore, !model.isLoadingMore, !model.isLoading {
+            Task { await model.loadMoreAfterLastCellAppeared() }
+        }
     }
 
     private func isTextOrSidebarResponder(_ responder: NSResponder?) -> Bool {
@@ -147,8 +165,14 @@ struct LibraryGridView: View {
                             PhotoCell(item: item, side: cellWidth)
                                 .id(item.stableKey)
                                 .onAppear {
-                                    if item.id == model.items.last?.id {
-                                        Task { await model.loadMore() }
+                                    if item.stableKey == model.items.last?.stableKey {
+                                        lastVisibleItemKey = item.stableKey
+                                        Task { await model.loadMoreAfterLastCellAppeared() }
+                                    }
+                                }
+                                .onDisappear {
+                                    if lastVisibleItemKey == item.stableKey {
+                                        lastVisibleItemKey = nil
                                     }
                                 }
                         }
@@ -263,7 +287,6 @@ struct LibraryGridView: View {
     }
 
     private var emptyIcon: String {
-        if model.isSearchActive { return "magnifyingglass" }
         switch model.selectionID {
         case .favorites: return "heart"
         case .recentlyAdded: return "clock"
@@ -274,7 +297,6 @@ struct LibraryGridView: View {
     }
 
     private var emptyTitle: String {
-        if model.isSearchActive { return "没有找到相关照片" }
         switch model.selectionID {
         case .favorites: return "还没有收藏的照片"
         case .recentlyAdded: return "最近没有新照片"
@@ -286,7 +308,6 @@ struct LibraryGridView: View {
     }
 
     private var emptySubtitle: String? {
-        if model.isSearchActive { return "试试其他关键词，或按名称、地点、相机型号搜索。" }
         switch model.selectionID {
         case .favorites: return "在照片上点击心形按钮即可收藏。"
         default: return nil
@@ -325,12 +346,14 @@ private final class GridScrollPager {
 /// dragging/ghosting even though the easing math itself is smooth.
 private struct GridScrollViewReader: NSViewRepresentable {
     let pager: GridScrollPager
+    let onUserScroll: () -> Void
 
     func makeNSView(context: Context) -> ReaderView {
         let view = ReaderView()
         view.pager = pager
         context.coordinator.view = view
         context.coordinator.pager = pager
+        context.coordinator.onUserScroll = onUserScroll
         context.coordinator.installScrollMonitor()
         return view
     }
@@ -339,6 +362,7 @@ private struct GridScrollViewReader: NSViewRepresentable {
         nsView.pager = pager
         nsView.captureScrollView()
         context.coordinator.pager = pager
+        context.coordinator.onUserScroll = onUserScroll
     }
 
     static func dismantleNSView(_ nsView: ReaderView, coordinator: Coordinator) {
@@ -374,6 +398,7 @@ private struct GridScrollViewReader: NSViewRepresentable {
     final class Coordinator: NSObject {
         weak var view: ReaderView?
         weak var pager: GridScrollPager?
+        var onUserScroll: (() -> Void)?
         private var scrollMonitor: Any?
         private var displayLink: CADisplayLink?
         private var targetY: CGFloat = 0
@@ -405,6 +430,8 @@ private struct GridScrollViewReader: NSViewRepresentable {
                   event.scrollingDeltaY != 0,
                   pointerIsOver(scrollView, event: event)
             else { return false }
+
+            onUserScroll?()
 
             // Trackpads already deliver fine-grained deltas with system
             // momentum, so leave that physics alone and stop any in-flight

@@ -21,9 +21,6 @@ public protocol PhotoLibraryService: AnyObject, Sendable {
     func createAlbum(name: String, items: [PhotoItem]) async throws
     func renameAlbum(_ albumID: Int, name: String) async throws
     func deleteAlbum(_ albumID: Int) async throws
-    func searchItems(keyword: String, space: PhotoSpace,
-                     offset: Int, limit: Int) async throws -> ItemPage
-
     func thumbnailData(for item: PhotoItem, size: ThumbnailSize) async throws -> Data
     /// The square people thumbnail (`type="person"`) from the Photos web route.
     func personThumbnailData(for person: PhotoPerson, space: PhotoSpace) async throws -> Data

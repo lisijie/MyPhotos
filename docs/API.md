@@ -29,7 +29,7 @@ Synology Photos 1.9.1 的网页版核对过相册条目、缩略图等部分请�
   `{photoRoot}`。文中的 `{root}` 均指这个 `photoRoot`。
 
 - 名字形如 `SYNO.FotoTeam.*` 的接口属于共享空间，`SYNO.Foto.*` 属于个人空间。
-  当前界面的时间线、文件夹、人物、媒体筛选、最近添加、搜索和收藏都只用共享空间；
+  当前界面的时间线、文件夹、人物、媒体筛选、最近添加和收藏都只用共享空间；
   相册列表和相册读写接口属于账号的相册 API（`SYNO.Foto.*`），相册条目的来源见 4.2。
 
 ### 1.2 空间前缀
@@ -206,7 +206,7 @@ offset=0&limit=1&additional=["thumbnail"]&_sid=<sid>
 | 错误码 `803` | 共享空间文件夹无权限；**NAS 重启后旧会话也可能返回 803** |
 | HTTP `401` / `403` | 受保护接口的认证/授权失败；缩略图的候选前缀和旧路由先按既有逻辑回退，仍失败才重登 |
 
-JSON API 的 `apiData` / `apiDataGET` / `apiSuccess` / `apiRawData`，以及缩略图和原图的
+JSON API 的 `apiData` / `apiSuccess` / `apiRawData`，以及缩略图和原图的
 GET 请求，遇到上述错误会：
 
 1. 清空当前 `sid` / `synoToken` / `photoRoot`（`favoriteCache` 也清空）。
@@ -215,8 +215,7 @@ GET 请求，遇到上述错误会：
 4. 重登后仍返回 `803`，显示“没有该共享空间文件夹的访问权限（代码 803）”；重登后 HTTP 401/403 仍存在，则按访问失败提示。
    如果重登需要 OTP、密码错误或账号被禁用，会通知应用回到登录界面；纯网络错误不会让用户登出。
 
-例外：`101` 的“精简 additional 再试一次”是列表接口自己的逻辑；搜索的引号/无引号关键词
-回退见 3.5 节。
+例外：`101` 的“精简 additional 再试一次”是列表接口自己的逻辑。
 
 ### 2.4 退出登录
 
@@ -299,8 +298,6 @@ additional=<常规 additional>
 3. 返回的直接子目录显示在主区域顶部的“子文件夹”卡片区（以及侧边栏缓存中），
    本目录照片按接口顺序显示在其下方。点击子文件夹卡片会把它设为当前文件夹，
    再对它的 id 执行同样的“直接子目录 + 本目录照片”两个请求；孙目录仍不会提前加载。
-4. 搜索结果激活时不会显示文件夹卡片；`currentFolderChildren` 只在未搜索且当前范围
-   是 `.folder` 时返回。其余 tab 保留现有照片列表。
 
 **再次点击当前文件夹**会重新加载这一层（先显示“正在刷新文件夹…”）。
 
@@ -372,26 +369,7 @@ offset=<...>&limit=200&additional=<常规 additional>
 
 只走这个接口，失败直接向界面报错，不再回退到 `Browse.Item` 或本地排序切片。
 
-### 3.5 搜索
-
-**触发**：搜索框输入停顿约 320ms 或按回车提交；只搜索共享空间，每页 200。
-
-```http
-GET {root}/entry.cgi?api=SYNO.FotoTeam.Search.Search&version=1&method=list_item
-    &offset=0&limit=200
-    &keyword=<搜索结果关键词，优先带双引号>
-    &additional=["thumbnail"]
-    &_sid=<sid>
-Cookie: id=<sid>
-X-Syno-Token: <token>
-```
-
-- **必须用 GET**，用 POST 会返回 120。
-- `additional` 只允许 `["thumbnail"]`；传完整的 Browse.Item additional 会返回 120。
-- `keyword` 先尝试 `"关键词"`（字符串本身带英文双引号），失败或结果为空时再尝试去掉引号的原词。
-- `total` / `count` 同样用于 `hasMore`。
-
-### 3.6 列表接口参数速查
+### 3.5 列表接口参数速查
 
 除特别注明外，以下均为 `POST {root}/entry.cgi` 的 `list` 方法，`version=7`，并带
 `offset`、`limit`、`additional=<常规 additional>`：
@@ -404,7 +382,6 @@ X-Syno-Token: <token>
 | 文件夹照片 | `SYNO.FotoTeam.Browse.Item` | `folder_id=<id>`、`sort_by=takentime`、`sort_direction=asc` |
 | 收藏页面 | `SYNO.FotoTeam.Browse.Item` | `favorite_only=true` |
 | 相册条目 | `SYNO.Foto.Browse.Item` | `album_id=<id>`、`sort_by="takentime"`、`sort_direction="asc"`、相册版 additional |
-| 搜索 | `SYNO.FotoTeam.Search.Search` v1 | GET，`keyword`、`additional=["thumbnail"]` |
 | 最近添加 | `SYNO.FotoTeam.Browse.RecentlyAdded` v6 | 无 |
 | 文件夹根 / 子目录 | `SYNO.FotoTeam.Browse.Folder` v2 | 见 3.1、3.2 |
 
@@ -595,7 +572,9 @@ params: id=[<itemID>, ...], version=7
   当前共享空间浏览得到的条目 `prefix=SYNO.FotoTeam`；相册条目被标为个人空间，
   因此从相册内删除时会用 `SYNO.Foto.Browse.Item`。
 - `id` 是 JSON 数字数组，例如 `[101,102]`。
-- 成功后本地移除条目并同步收藏缓存；没有“最近删除”API，回收站行为取决于 DSM 共享文件夹配置。
+- 成功后只从本地已加载的 `items` 移除条目并同步收藏缓存，不重新请求列表；删除让列表变短时，
+  不会因末尾照片进入可视区而自动取下一页，下一次用户滚动后才恢复正常触底加载。
+  没有“最近删除”API，回收站行为取决于 DSM 共享文件夹配置。
 - 删除失败会恢复当前页面（重新请求当前列表），不会假装已删除。
 
 ---
@@ -741,7 +720,6 @@ body: id=<itemID>&_sid=<sid>
 | 展开文件夹 | `SYNO.FotoTeam.Browse.Folder` v2 `list` + `id=<父目录>` |
 | 点击文件夹 | 并发 `Folder.list`（`id=<当前目录>`）+ `Team.Browse.Item.list`（`folder_id` / `sort_by=takentime` / `sort_direction=asc`，第一页 `limit=200`）；只展示直接子目录与本目录照片；滚动加载更多继续 offset 分页 |
 | 最近添加 | `SYNO.FotoTeam.Browse.RecentlyAdded` v6 `list` |
-| 搜索 | `SYNO.FotoTeam.Search.Search` v1 `list_item`，GET |
 | 相册列表 | `SYNO.Foto.Browse.Album` v5 `list` |
 | 点击相册 / 相册翻页 | `SYNO.Foto.Browse.Item` v7 `list` + `album_id` + 带引号的 `sort_by` / `sort_direction` |
 | 添加到相册 | `SYNO.Foto.Browse.NormalAlbum` v1 `add_item`（4 种参数形状依次试） |

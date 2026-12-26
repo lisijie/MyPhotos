@@ -325,9 +325,6 @@ public actor SynologyService: PhotoLibraryService {
             return try await favoritesPage(space: space, offset: offset, limit: limit)
         case .recentlyAdded(let space):
             return try await recentlyAddedPage(space: space, offset: offset, limit: limit)
-        case .search(let keyword):
-            return try await searchItems(keyword: keyword, space: .team,
-                                         offset: offset, limit: limit)
         }
     }
 
@@ -526,59 +523,6 @@ public actor SynologyService: PhotoLibraryService {
             ]
         )
         return payload.list ?? []
-    }
-
-    public func searchItems(keyword: String, space: PhotoSpace,
-                            offset: Int, limit: Int) async throws -> ItemPage {
-        try await ensureLoggedIn()
-        let trimmed = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else {
-            return ItemPage(items: [], total: 0, hasMore: false, offset: offset)
-        }
-
-        // The search API is GET-only. Its `additional` parameter accepts only
-        // `["thumbnail"]`; the full Browse.Item set (or a POST) returns code 120.
-        // Quoted keywords are preferred; some DSM builds accept the raw keyword.
-        func perform(_ term: String) async throws -> ItemListPayload {
-            try await apiDataGET(
-                api: "\(space.apiPrefix).Search.Search", method: "list_item",
-                params: [
-                    "version": "1",
-                    "offset": String(offset),
-                    "limit": String(limit),
-                    "keyword": term,
-                    "additional": "[\"thumbnail\"]",
-                ]
-            )
-        }
-
-        var payload: ItemListPayload?
-        var lastError: Error?
-        for term in ["\"\(trimmed)\"", trimmed] {
-            do {
-                let candidate = try await perform(term)
-                if !(candidate.list ?? []).isEmpty {
-                    payload = candidate
-                    break
-                }
-                if payload == nil { payload = candidate }
-            } catch {
-                if Self.needsSessionRefresh(error) { throw error }
-                lastError = error
-            }
-        }
-
-        guard let payload else {
-            if let error = lastError as? DSMServerError, [102, 103].contains(error.code) {
-                throw PhotoLibraryError.unsupported("搜索")
-            }
-            throw lastError ?? PhotoLibraryError.invalidResponse
-        }
-
-        let items = decorate(payload.list ?? [], space: space)
-        let total = payload.total
-        let hasMore = total.map { offset + items.count < $0 } ?? (items.count >= limit)
-        return ItemPage(items: items, total: total, hasMore: hasMore, offset: offset)
     }
 
     // MARK: - Favorites
@@ -1206,50 +1150,6 @@ public actor SynologyService: PhotoLibraryService {
             return try await apiData(api: api, method: method, params: params, retryAuth: false)
         }
         throw DSMServerError(code: code, api: api)
-    }
-
-    /// GET counterpart of `apiData` for endpoints that reject form POSTs
-    /// (currently search). Query parameters are sent in the URL and `_sid`
-    /// accompanies the cookie so the NAS accepts the request.
-    private func apiDataGET<T: Decodable>(api: String, method: String,
-                                          params: [String: String] = [:],
-                                          retryAuth: Bool = true) async throws -> T {
-        try await ensureLoggedIn()
-        let root = photoRoot ?? roots[0]
-        var query = params
-        query["api"] = api
-        query["version"] = params["version"] ?? "1"
-        query["method"] = method
-        if let sid { query["_sid"] = sid }
-        guard let url = makeGETURL(root: root, params: query) else {
-            throw PhotoLibraryError.invalidResponse
-        }
-        do {
-            let data = try await getData(url: url, api: api)
-            let envelope: Envelope<T>
-            do {
-                envelope = try decoder.decode(Envelope<T>.self, from: data)
-            } catch {
-                if let code = Self.errorCode(in: data) {
-                    throw DSMServerError(code: code, api: api)
-                }
-                throw PhotoLibraryError.invalidResponse
-            }
-            if envelope.success == true {
-                if let payload = envelope.data { return payload }
-                if let empty = EmptyPayload() as? T { return empty }
-                if let code = envelope.error?.code {
-                    throw DSMServerError(code: code, api: api)
-                }
-                throw PhotoLibraryError.invalidResponse
-            }
-            throw DSMServerError(code: envelope.error?.code ?? -1, api: api)
-        } catch {
-            guard retryAuth, Self.needsSessionRefresh(error) else { throw error }
-            try await refreshSessionOrNotify()
-            return try await apiDataGET(api: api, method: method,
-                                        params: params, retryAuth: false)
-        }
     }
 
     private func apiSuccess(api: String, method: String,

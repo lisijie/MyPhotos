@@ -18,7 +18,7 @@ directly as a SwiftPM executable.
     service, thumbnail cache, grouping. Fully testable.
   - `MyPhotos` (`Sources/MyPhotos`) — SwiftUI/AppKit application.
 - Tests: `Tests/MyPhotosCoreTests` (62 XCTest cases) and `Tests/MyPhotosAppTests`
-  (4 XCTest cases) at the time of writing.
+  (6 XCTest cases) at the time of writing.
 - No third-party dependencies.
 
 ## First rules
@@ -104,6 +104,7 @@ direct `swift` invocations.
 | `Tests/MyPhotosAppTests/FolderBrowseTests.swift` | AppModel regression: selecting a folder loads only its own photos and immediate children. |
 | `Tests/MyPhotosAppTests/MenuBrowseTests.swift` | AppModel regression: menu switches clear old items, and repeated menu clicks reload. |
 | `Tests/MyPhotosAppTests/SlideshowTests.swift` | AppModel regression: slideshow skips videos, auto-loads the next page, pauses, and stops on close. |
+| `Tests/MyPhotosAppTests/ListLoadingTests.swift` | AppModel regression: delete trims loaded items locally and pauses the automatic next-page trigger until the user scrolls. |
 | `docs/API.md` | Complete inventory of app requests: endpoint, version, method, parameters, triggers. |
 
 `PhotoLibraryService` is the seam between the app and either `SynologyService` or
@@ -117,9 +118,17 @@ add an HTTP test (and demo behavior where meaningful).
 2. Selecting a sidebar item changes `currentScope` and calls `loadPage(reset: true)`.
 3. Pages come from the service; `prefetchThumbnails()` warms `.medium` thumbnails
    for the first 60 items (40 items / 4 concurrent).
-4. The grid asks `ThumbnailStore` for images. The viewer first uses a `.large`
+4. The grid appends pages only when its last loaded cell appears; scrolling up
+   never requests. A successful delete removes the item from the loaded `items`
+   in place and must not refetch the list. It also pauses the bottom-cell
+   trigger until the next user scroll, because the shortened list can make its
+   last cell appear without a scroll. Folder and album scopes request
+   `takentime` ascending, so their date sections must also be ascending
+   (`ItemGrouping.sections(..., ascending: true)`); other scopes stay newest
+   first. Never re-sort every scope's sections descending.
+5. The grid asks `ThumbnailStore` for images. The viewer first uses a `.large`
    thumbnail, then progressively loads an original image.
-5. Viewer navigation keeps a `ViewerSession` (items + index). Selection is synchronized
+6. Viewer navigation keeps a `ViewerSession` (items + index). Selection is synchronized
    when the viewer opens or moves. Slideshow uses one sleeping task and advances the
    same viewer every 5 seconds through photos only.
 
@@ -160,10 +169,6 @@ Browsing:
   `data.list[].additional.thumbnail.cache_key`. Codes 102/103/105 are treated
   as an empty people list.
 - Recently added: `SYNO.FotoTeam.Browse.RecentlyAdded` only (no timeline fallback).
-- Search: `SYNO.FotoTeam.Search.Search` v1 `list_item`, **GET only**. Sending it as
-  a form POST returns code 120. Its `additional` parameter accepts only
-  `["thumbnail"]`; the full `Browse.Item` set also returns 120. Quote the keyword
-  first and fall back to the raw keyword when the quoted query is empty or rejected.
 - Favorites: `SYNO.FotoTeam.Browse.Item` v7 `set_favorite` / `favorite_only`
   and `additional:["favorite"]`; Photos 1.9.1 has no `SYNO.FotoTeam.Favorite` listing.
 - Media filters use item list parameters; do not add unsupported `sort_by`.
@@ -308,14 +313,14 @@ Error handling:
   `NSWindow.performZoom` (maximize, then restore). The `AppDelegate` local event
   monitor does this because the unified SwiftUI toolbar does not reliably honor
   the system titlebar double-click action. Hit-testing must exclude toolbar
-  controls (`NSControl`, buttons, slider, search field, window widgets); the
+  controls (`NSControl`, buttons, slider, window widgets); the
   monitor also consumes the handled mouse down/up so the system does not run a
   second titlebar action.
 
 ### Toolbar
 
 - Back/forward are `.navigation` toolbar items.
-- The title + zoom + search + info/export/filmstrip/more controls are one
+- The title + zoom + info/export/filmstrip/more controls are one
   `.principal` `HStack`, centered in the **window**, not the detail pane.
 - `SidebarWidthPreferenceKey` reports the actual sidebar width; the cluster is
   offset by `-sidebarWidth/2` when the sidebar is visible. If you change the toolbar
@@ -373,7 +378,7 @@ Error handling:
 - Forward Delete (keyCode 117; the Del key or Fn-Delete on compact keyboards)
   opens the same delete confirmation as `⌘⌫` in both the grid and the inline
   viewer. Keep this in `KeyDownMonitor`, not as a bare menu shortcut, so Delete
-  still edits text while the search field or another text control has focus.
+  still edits text while a text field or another text control has focus.
 - Discrete mouse-wheel scrolling in the grid is damped by `GridScrollViewReader`'s
   local scroll monitor (exponential ease-out, no overshoot). Precise trackpad events
   and their momentum must fall through to AppKit untouched; do not consume them.
@@ -439,7 +444,7 @@ the Synology layer:
 - Verify album add/remove/rename/delete request shapes.
 - Do not make tests depend on a live NAS or mutate real data.
 
-Current test count is 66 (62 core + 4 app). If you add tests, update the count
+Current test count is 68 (62 core + 6 app). If you add tests, update the count
 in `README.md` and the test section here.
 
 ## Packaging and release

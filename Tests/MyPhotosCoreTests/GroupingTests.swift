@@ -35,6 +35,14 @@ final class GroupingTests: XCTestCase {
         XCTAssertEqual(sections[1].title, "2026年11月")
     }
 
+    func testSectionsCanFollowAscendingInputOrder() {
+        let ascendingItems = Array(sampleItems().reversed())
+        let sections = ItemGrouping.sections(items: ascendingItems, mode: .month,
+                                             ascending: true, calendar: calendar)
+        XCTAssertEqual(sections.map(\.id), ["2024-07", "2025-01", "2026-11", "2026-12"])
+        XCTAssertEqual(sections.flatMap(\.items).map(\.id), [5, 4, 3, 2, 1])
+    }
+
     func testYearSections() {
         let sections = ItemGrouping.sections(items: sampleItems(), mode: .year,
                                              calendar: calendar)

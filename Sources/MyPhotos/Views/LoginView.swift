@@ -98,7 +98,7 @@ struct LoginView: View {
                 }
                 VStack(alignment: .leading, spacing: 9) {
                     heroBullet("photo.on.rectangle.angled", "共享空间时间线与文件夹浏览")
-                    heroBullet("heart", "收藏、搜索与人物")
+                    heroBullet("heart", "收藏与人物")
                     heroBullet("arrow.down.circle", "原图下载与批量导出")
                     heroBullet("person.2", "人物、视频与实况分类")
                 }

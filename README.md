@@ -33,7 +33,6 @@ Synology Photos Web API，在 Mac 上提供接近系统「照片」App 的浏览
 - **相册**：恢复左侧相册入口，列出当前 DSM 账号可访问的相册；打开后显示相册条目。Synology Photos 1.9.1 没有共享空间相册接口，因此相册来自账号可访问的相册。
 - **人物**：点击「人物」时先读取共享空间人物总数，再读取人物列表与缩略图信息；向下滚动会自动加载下一页人物，并按人物 ID 加载 `type=person` 头像（演示模式使用彩色姓名头像）。
 - **收藏、最近添加**、**视频 / 照片 / 实况照片** 媒体类型筛选。
-- **搜索**：在共享空间中按文件名、地点、相机型号与描述搜索，结果按日期分组；搜索接口使用 GET，不再因参数错误报错。
 - 照片页不显示个人空间，也没有个人空间/共享空间手动切换。
 - 左侧栏采用半透明毛玻璃（模糊背后内容），右侧列表、查看器与信息面板使用更深的深色画布，风格参考 DeepSeek Harness；照片列表的年月分组标题栏与登录界面也使用同一深色调，浅色模式下自动切换为浅色半透明侧栏。
 - 网格缩放滑杆、前进/后退历史、右键菜单、悬浮信息、实况/视频时长角标。
@@ -65,7 +64,7 @@ Synology Photos Web API，在 Mac 上提供接近系统「照片」App 的浏览
 - 相册列表支持右键重命名和删除；删除相册不会删除其中的照片。
 - 相册照片列表支持右键「从相册中移出」，只解除相册关联，不删除文件。
 - 选中照片后按 `⌘⌫` 或 `Del`（笔记本为 `Fn+Delete`）删除；会先弹出确认，确认后通过 `SYNO.FotoTeam.Browse.Item` v7 的 `delete` 删除。
-- 删除后从列表移除；查看器中删除当前照片会自动切到下一张或关闭。
+- 删除成功后只从已加载的列表里本地移除，不会重新请求列表；删除使列表变短后，末尾照片进入可视区也不会自动取下一页，下一次用户滚动后才恢复正常触底加载。查看器中删除当前照片会自动切到下一张或关闭。
 - 若共享文件夹启用了 DSM 回收站，可在回收站恢复；没有回收站时会永久删除。
 - 右侧信息面板：拍摄时间、添加时间、尺寸、大小、相机、镜头、光圈、快门、
   ISO、焦距、地点、坐标、标签、描述与相关人物。收藏、导出、查看、复制按钮带悬停高亮。
@@ -77,7 +76,6 @@ Synology Photos Web API，在 Mac 上提供接近系统「照片」App 的浏览
 
 | 快捷键 | 操作 |
 | --- | --- |
-| `⌘F` | 聚焦搜索框 |
 | `⌘↩` | 在查看器中打开所选照片 |
 | `⌘I` | 显示/隐藏信息面板 |
 | `⌘L` | 收藏/取消收藏所选 |
@@ -120,9 +118,9 @@ Synology Photos Web API，在 Mac 上提供接近系统「照片」App 的浏览
 | --- | --- |
 | ![登录](docs/screenshots/login.png) | ![查看器](docs/screenshots/viewer.png) |
 
-| 人物 | 搜索 |
+| 人物 | 文件夹 |
 | --- | --- |
-| ![人物](docs/screenshots/people.png) | ![搜索](docs/screenshots/search.png) |
+| ![人物](docs/screenshots/people.png) | ![文件夹](docs/screenshots/folder.png) |
 
 <p align="center"><img src="docs/screenshots/settings.png" width="600" alt="设置" /></p>
 
@@ -203,7 +201,7 @@ swift scripts/make_icon.swift
   上的 `SYNO.Foto.Browse.Item`，选择可用入口。
 - 浏览：全部使用 `SYNO.FotoTeam.Browse.Item` / `Folder` / `Person` /
   `RecentlyAdded`，时间线、文件夹、人物、媒体筛选均限定在共享空间。
-- 搜索：`SYNO.FotoTeam.Search.Search`；共享空间收藏：`SYNO.FotoTeam.Browse.Item` v7
+- 共享空间收藏：`SYNO.FotoTeam.Browse.Item` v7
   的 `set_favorite` 与 `favorite_only`（1.9.1 没有 `SYNO.FotoTeam.Favorite` 列表接口）。
 - 相册写入：`SYNO.Foto.Browse.NormalAlbum` 的 `add_item` / `delete_item` / `create`；
   相册改名/删除使用 `SYNO.Foto.Browse.Album` 的 `set_name` / `delete`；相册列表来自
@@ -229,15 +227,16 @@ swift scripts/make_icon.swift
 
 - `PhotoItem` / 文件夹 / 人物 / EXIF / GPS 的容错 JSON 解码；
 - 按年、月、日分组及中文标题；
-- 演示图库的分页、文件夹、人物、收藏、搜索、视频与缩略图；
+- 演示图库的分页、文件夹、人物、收藏、视频与缩略图；
 - 服务器地址规范化；
 - 基于 `URLProtocol` 的模拟 NAS HTTP 测试：登录参数、入口回退、
   OTP、错误密码、会话过期重登、NAS 重启后的 803 重登与持续 803 权限提示、相册条目参数、缩略图/原图请求、收藏接口、删除项目、
   相册新建/添加/移出/重命名/删除，以及人物 count → list → 人物缩略图请求。
 
-`Tests/MyPhotosAppTests` 包含 4 个 XCTest，覆盖 AppModel 点击文件夹时只读取
+`Tests/MyPhotosAppTests` 包含 6 个 XCTest，覆盖 AppModel 点击文件夹时只读取
 该目录的直接子目录与本目录照片，以及切换菜单时清空旧列表、重复点击当前菜单重新加载、
-点击人物菜单后加载人物列表，以及幻灯片跳过视频并自动加载下一页。
+点击人物菜单后加载人物列表、幻灯片跳过视频并自动加载下一页，以及删除成功后本地移除
+且不自动取下一页，还有文件夹分页后日期分组保持升序。
 
 > 已在真实 NAS（Synology Photos 1.9.1）上完成主要浏览、缓存、查看器和相册接口联调；
 > 不同 DSM 版本、账号权限和证书配置仍可能需要适配。建议真机验证：登录 + 两步验证、
@@ -266,7 +265,7 @@ swift scripts/make_icon.swift
 ```
 Sources/
   MyPhotosCore/                 # 可测试的核心模块
-    API/SynologyService.swift     # 登录、入口探测、浏览/搜索/缩略图/下载
+    API/SynologyService.swift     # 登录、入口探测、浏览/缩略图/下载
     API/SynologyError.swift
     Models/PhotoItem.swift        # 容错解码的 API 模型
     Models/Collections.swift      # 文件夹、人物（及核心相簿模型）
@@ -280,11 +279,11 @@ Sources/
     App/                          # @main、主窗口、菜单命令
     State/AppModel.swift          # 会话、导航、选择、收藏、导出
     Views/                        # 登录、侧边栏、网格、查看器、信息、设置
-    Components/                   # 主题、缩略图、元数据、搜索框
+    Components/                   # 主题、缩略图、元数据
 Resources/
   Info.plist, AppIcon.icns
 Tests/MyPhotosCoreTests/        # 62 个单元/HTTP 测试
-Tests/MyPhotosAppTests/         # 4 个 AppModel 回归测试
+Tests/MyPhotosAppTests/         # 6 个 AppModel 回归测试
 scripts/
   build_app.sh                    # 构建并组装 .app
   make_icon.swift                 # 生成 AppIcon.icns

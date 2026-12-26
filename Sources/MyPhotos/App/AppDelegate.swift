@@ -56,8 +56,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Maximizes the window on the first double-click and restores the previous
     /// frame on the next one. Only the non-interactive toolbar/titlebar
-    /// background participates; buttons, the search field and the slider keep
-    /// their normal double-click behavior.
+    /// background participates; buttons and the slider keep their normal
+    /// double-click behavior.
     private func handleToolbarDoubleClick(_ event: NSEvent) -> Bool {
         let modifiers: NSEvent.ModifierFlags = [.command, .option, .control, .shift]
         guard event.clickCount == 2,
@@ -81,7 +81,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if current is NSControl { return true }
             let className = String(describing: type(of: current))
             if className.contains("Button") || className.contains("Slider")
-                || className.contains("SearchField") || className.contains("PopUp")
+                || className.contains("PopUp")
                 || className.contains("Widget") || className.contains("TextField") {
                 return true
             }

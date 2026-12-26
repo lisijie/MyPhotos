@@ -39,6 +39,42 @@ final class FolderBrowseTests: XCTestCase {
                        "Selecting a folder must not load its descendants")
     }
 
+    func testFolderSectionsStayAscendingAcrossPages() async throws {
+        let model = AppModel()
+        model.pageSize = 3
+        model.startDemo()
+        try await waitUntil {
+            !model.folderRows.isEmpty && !model.items.isEmpty
+                && !model.isLoading && !model.isLoadingCatalogs
+        }
+
+        let root = try XCTUnwrap(
+            model.folderRows.first(where: { $0.folder.id == 10 })?.folder
+        )
+        model.select(.folder(id: root.id, name: root.displayName))
+        try await waitUntil { !model.isLoading && !model.items.isEmpty }
+
+        XCTAssertEqual(model.items.map(\.time), model.items.map(\.time).sorted(),
+                       "Folder items come from the server in takentime ascending order")
+        var loadedSections = model.sections
+        while model.hasMore && loadedSections.count <= 1 {
+            await model.loadMore()
+            loadedSections = model.sections
+        }
+        XCTAssertGreaterThan(loadedSections.count, 1)
+        XCTAssertEqual(loadedSections.map(\.date), loadedSections.map(\.date).sorted(),
+                       "Ascending folder pages must keep ascending date sections")
+        XCTAssertEqual(loadedSections.flatMap(\.items).map(\.stableKey),
+                       model.items.map(\.stableKey))
+
+        // The next page appends after the already loaded items instead of
+        // inserting newer date sections above them.
+        let beforeMore = model.items.map(\.stableKey)
+        await model.loadMore()
+        XCTAssertEqual(Array(model.items.prefix(beforeMore.count)).map(\.stableKey), beforeMore)
+        XCTAssertEqual(model.sections.map(\.date), model.sections.map(\.date).sorted())
+    }
+
     private func waitUntil(
         timeout: TimeInterval = 5,
         _ condition: @escaping @MainActor () -> Bool

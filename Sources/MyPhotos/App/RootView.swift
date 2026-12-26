@@ -174,12 +174,6 @@ struct MainLibraryView: View {
                     }
                 }
 
-                ToolbarSearchField(
-                    text: $model.searchText,
-                    focusToken: model.searchFocusToken,
-                    onTextChange: { model.updateSearchText($0) }
-                )
-
                 HStack(spacing: 5) {
                 if model.isViewerOpen {
                     Button {

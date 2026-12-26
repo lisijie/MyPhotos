@@ -689,11 +689,7 @@ final class SynologyServiceHTTPTests: XCTestCase {
         XCTAssertEqual(downloadParams["_sid"], "SID123")
     }
 
-    func testSharedSpaceSearchFavoritesAndItems() async throws {
-        var searchAPIs: [String] = []
-        var searchMethods: [String] = []
-        var searchParams: [String: String] = [:]
-        var searchPaths: [String] = []
+    func testSharedSpaceFavoritesAndItems() async throws {
         var favoriteListParams: [String: String] = [:]
         var setFavoriteAPI: String?
         MockURLProtocol.handler = { request in
@@ -725,15 +721,6 @@ final class SynologyServiceHTTPTests: XCTestCase {
                     self.listResponse([self.itemJSON(id: 12, filename: "SHARED_2.JPG")]),
                     for: request
                 )
-            case "SYNO.FotoTeam.Search.Search":
-                searchAPIs.append(api)
-                searchMethods.append(request.httpMethod ?? "")
-                searchParams = params
-                searchPaths.append(request.url?.path ?? "")
-                return MockURLProtocol.json(
-                    self.listResponse([self.itemJSON(id: 13, filename: "SHARED_SEARCH.JPG")]),
-                    for: request
-                )
             default:
                 return MockURLProtocol.json(["success": false, "error": ["code": 102]], for: request)
             }
@@ -746,18 +733,6 @@ final class SynologyServiceHTTPTests: XCTestCase {
                                                    offset: 0, limit: 10)
         XCTAssertEqual(timeline.items.first?.filename, "SHARED_2.JPG")
         XCTAssertTrue(timeline.items.allSatisfy { $0.space == .team })
-
-        let search = try await service.searchItems(keyword: "SHARED", space: .team,
-                                                  offset: 0, limit: 10)
-        XCTAssertEqual(search.items.first?.filename, "SHARED_SEARCH.JPG")
-        XCTAssertEqual(search.items.first?.space, .team)
-        XCTAssertEqual(searchAPIs, ["SYNO.FotoTeam.Search.Search"])
-        XCTAssertEqual(searchMethods, ["GET"])
-        XCTAssertEqual(searchPaths, ["/webapi/entry.cgi"])
-        XCTAssertEqual(searchParams["version"], "1")
-        XCTAssertEqual(searchParams["keyword"], "\"SHARED\"")
-        XCTAssertEqual(searchParams["additional"], "[\"thumbnail\"]")
-        XCTAssertEqual(searchParams["_sid"], "SID123")
 
         let favorites = try await service.favoriteIDs(space: .team)
         XCTAssertEqual(favorites, [14])

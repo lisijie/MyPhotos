@@ -43,7 +43,6 @@ public enum LibraryScope: Hashable, Sendable {
     case folder(id: Int, name: String, space: PhotoSpace)
     case person(id: Int, name: String, space: PhotoSpace)
     case media(kind: MediaKind, space: PhotoSpace)
-    case search(keyword: String)
 
     public var space: PhotoSpace {
         switch self {
@@ -52,8 +51,6 @@ public enum LibraryScope: Hashable, Sendable {
             return space
         case .album:
             return .personal
-        case .search:
-            return .team
         }
     }
 
@@ -73,8 +70,6 @@ public enum LibraryScope: Hashable, Sendable {
             return name
         case .media(let kind, _):
             return kind.displayName
-        case .search(let keyword):
-            return keyword.isEmpty ? "搜索" : "搜索 “\(keyword)”"
         }
     }
 

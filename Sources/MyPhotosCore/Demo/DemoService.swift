@@ -35,10 +35,13 @@ public actor DemoService: PhotoLibraryService {
                 ($0.indexedTime ?? $0.time) > ($1.indexedTime ?? $1.time)
             }
         case .album(let id, _):
-            all = library.items(forAlbum: id)
+            // Match the server's album request: takentime ascending.
+            all = library.items(forAlbum: id).sorted { $0.time < $1.time }
         case .folder(let id, _, let space):
             // Folder scopes are direct only; the UI loads each level on demand.
+            // Mirror the server's takentime ascending folder request.
             all = itemsInSpace(library.items(forFolder: id, includingChildren: false), space: space)
+                .sorted { $0.time < $1.time }
         case .person(let id, _, let space):
             all = itemsInSpace(library.items(forPerson: id), space: space)
         case .media(let kind, let space):
@@ -47,15 +50,6 @@ public actor DemoService: PhotoLibraryService {
             case .photo: all = base.filter { $0.type == .photo }
             case .video: all = base.filter { $0.type == .video }
             case .live: all = base.filter { $0.isLivePhoto }
-            }
-        case .search(let keyword):
-            all = library.allItems(space: .team).filter { item in
-                let needle = keyword.lowercased()
-                guard !needle.isEmpty else { return true }
-                return item.filename.lowercased().contains(needle)
-                    || (item.locationText?.lowercased().contains(needle) ?? false)
-                    || (item.exif?.camera?.lowercased().contains(needle) ?? false)
-                    || (item.additional?.itemDescription?.lowercased().contains(needle) ?? false)
             }
         }
         return makePage(all.filter { !deletedIDs.contains($0.id) },
@@ -100,11 +94,6 @@ public actor DemoService: PhotoLibraryService {
     public func setFavorite(itemID: Int, space: PhotoSpace, favorite: Bool) async throws {
         try await simulateLatency(milliseconds: 40)
         if favorite { favorites.insert(itemID) } else { favorites.remove(itemID) }
-    }
-
-    public func searchItems(keyword: String, space: PhotoSpace,
-                            offset: Int, limit: Int) async throws -> ItemPage {
-        try await fetchItems(scope: .search(keyword: keyword), offset: offset, limit: limit)
     }
 
     public func deleteItems(_ items: [PhotoItem]) async throws {

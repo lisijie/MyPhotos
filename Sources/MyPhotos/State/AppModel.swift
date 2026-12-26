@@ -93,9 +93,6 @@ final class AppModel {
     private(set) var inspectorVisible = false
     private(set) var groupMode: GroupMode = .month
     private(set) var zoom: Double = 0.28
-    var searchText = ""
-    private(set) var isSearchActive = false
-    private(set) var searchFocusToken = 0
     var viewer: ViewerSession?
     var viewerInfoVisible = false
     var viewerFilmstripVisible = true
@@ -119,9 +116,12 @@ final class AppModel {
     private var personCovers: [String: NSImage] = [:]
 
     private var loadGeneration = 0
+    /// A successful delete shortens the list, which can make the last cell
+    /// appear without a user scroll. Ignore that automatic page trigger until
+    /// the next real scroll or reload so deleting never refetches the list.
+    private var suppressesAutomaticLoadMore = false
     private var peopleLoadGeneration = 0
     private var peopleNextOffset = 0
-    private var searchTask: Task<Void, Never>?
     private var toastTask: Task<Void, Never>?
     private var slideshowTask: Task<Void, Never>?
     /// Internal so the AppModel regression tests can exercise page boundaries
@@ -154,11 +154,22 @@ final class AppModel {
     var currentItems: [PhotoItem] { items }
 
     var sections: [DateSection] {
-        ItemGrouping.sections(items: items, mode: groupMode)
+        ItemGrouping.sections(items: items, mode: groupMode,
+                              ascending: datesAscend(for: currentScope))
+    }
+
+    /// Folder and album item lists request `sort_by=takentime` with
+    /// `sort_direction=asc`, so their date sections must follow that order too.
+    private func datesAscend(for scope: LibraryScope) -> Bool {
+        switch scope {
+        case .folder, .album:
+            return true
+        default:
+            return false
+        }
     }
 
     var countSubtitle: String {
-        if isSearchActive { return items.isEmpty ? "无结果" : "\(items.count) 个结果" }
         if showPeopleGallery {
             if isLoadingPeople && people.isEmpty { return "正在载入…" }
             if let total = peopleTotal, total > people.count {
@@ -382,8 +393,7 @@ final class AppModel {
         personCovers = [:]
         pauseSlideshow()
         viewer = nil
-        searchText = ""
-        isSearchActive = false
+        suppressesAutomaticLoadMore = false
     }
 
     func signOut(removeAccount: Bool) {
@@ -515,7 +525,7 @@ final class AppModel {
     /// Immediate child folders of the current folder. Folder browsing is not
     /// recursive: deeper folders are loaded only when the user opens them.
     var currentFolderChildren: [PhotoFolder] {
-        guard !isSearchActive, case .folder(let id, _, _) = currentScope else { return [] }
+        guard case .folder(let id, _, _) = currentScope else { return [] }
         return (folderChildrenByParent[id] ?? []).sorted {
             $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending
         }
@@ -528,12 +538,7 @@ final class AppModel {
             closeViewer()
         }
 
-        let wasSearching = isSearchActive
-        if isSearchActive {
-            searchText = ""
-            isSearchActive = false
-        }
-        if item == selectionID, !items.isEmpty, !showPeopleGallery, !wasSearching {
+        if item == selectionID, !items.isEmpty, !showPeopleGallery {
             return
         }
 
@@ -550,7 +555,6 @@ final class AppModel {
         selectionID = item
         selection = []
         lastSelectedKey = nil
-        searchTask?.cancel()
 
         switch item {
         case .people:
@@ -607,14 +611,8 @@ final class AppModel {
     /// Clicking the already-selected folder row does not update the List
     /// selection, so refresh it explicitly instead of leaving the click silent.
     func reselectCurrentFolder() {
-        guard case .folder(let id, let name, _) = currentScope else { return }
+        guard case .folder = currentScope else { return }
         if viewer != nil { closeViewer() }
-        if isSearchActive {
-            // Reuse the normal selection path so the search state is cleared
-            // and the folder scope is restored.
-            select(.folder(id: id, name: name))
-            return
-        }
         guard !isLoading else { return }
         showToast("正在刷新文件夹…")
         Task { await loadPage(reset: true) }
@@ -625,10 +623,6 @@ final class AppModel {
     /// album rows) call this explicitly when that happens.
     func reselectCurrentMenu() {
         if viewer != nil { closeViewer() }
-        if isSearchActive {
-            select(selectionID)
-            return
-        }
         switch selectionID {
         case .people:
             guard !isLoadingPeople else { return }
@@ -760,6 +754,7 @@ final class AppModel {
         if reset {
             loadGeneration += 1
             let generation = loadGeneration
+            suppressesAutomaticLoadMore = false
             isLoading = true
             isLoadingMore = false
             errorMessage = nil
@@ -802,9 +797,6 @@ final class AppModel {
                 items = page.items
                 totalCount = page.total ?? knownTotal(for: scope)
                 hasMore = page.hasMore
-                if case .search = scope {
-                    screenTitle = "搜索"
-                }
                 isLoading = false
                 prefetchThumbnails()
             } catch {
@@ -842,6 +834,7 @@ final class AppModel {
 
     func loadMore() async {
         guard let service, hasMore, !isLoadingMore, !isLoading else { return }
+        suppressesAutomaticLoadMore = false
         let generation = loadGeneration
         isLoadingMore = true
         let scope = currentScope
@@ -859,6 +852,21 @@ final class AppModel {
             hasMore = false
         }
         isLoadingMore = false
+    }
+
+    /// Called by the grid when the last loaded cell appears. Normally that
+    /// appends the next page. After a successful delete the shortened list can
+    /// bring the last cell into the viewport without any user scrolling, so
+    /// that automatic trigger is paused until the user scrolls again.
+    func loadMoreAfterLastCellAppeared() async {
+        guard !suppressesAutomaticLoadMore else { return }
+        await loadMore()
+    }
+
+    /// Called for wheel, trackpad, Page Up/Down and arrow-key scrolling.
+    /// Re-enables the automatic bottom-of-list page load after a deletion.
+    func noteListUserScroll() {
+        suppressesAutomaticLoadMore = false
     }
 
     func retryImages() {
@@ -880,8 +888,7 @@ final class AppModel {
         guard sessionState == .ready, !isDemo else { return }
         pauseSlideshow()
         viewer = nil
-        searchText = ""
-        isSearchActive = false
+        suppressesAutomaticLoadMore = false
         service = nil
         store = nil
         pendingConnection = nil
@@ -910,83 +917,6 @@ final class AppModel {
     private func prefetchThumbnails() {
         // PhotoCell requests `.medium`; warm the exact cache keys it uses.
         store?.prefetch(Array(items.prefix(60)), size: .medium, limit: 40, concurrency: 4)
-    }
-
-    // MARK: - Search
-
-    func requestSearchFocus() {
-        searchFocusToken += 1
-    }
-
-    func searchTextChanged() {
-        searchTask?.cancel()
-        let keyword = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        if keyword.isEmpty {
-            if isSearchActive {
-                isSearchActive = false
-                screenTitle = showPeopleGallery ? "人物" : currentScope.title
-                Task { await reloadCurrentFolderOrPage() }
-            }
-            return
-        }
-        searchTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 320_000_000)
-            guard !Task.isCancelled else { return }
-            await self?.performSearch(keyword)
-        }
-    }
-
-    /// Called directly by the native search field, avoiding SwiftUI binding
-    /// timing issues inside the toolbar.
-    func updateSearchText(_ value: String) {
-        guard value != searchText else { return }
-        searchText = value
-        searchTextChanged()
-    }
-
-    func submitSearch() {
-        searchTask?.cancel()
-        let keyword = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !keyword.isEmpty else { return }
-        Task { await performSearch(keyword) }
-    }
-
-    func cancelSearch() {
-        searchTask?.cancel()
-        guard isSearchActive || !searchText.isEmpty else { return }
-        searchText = ""
-        isSearchActive = false
-        screenTitle = showPeopleGallery ? "人物" : currentScope.title
-        Task { await reloadCurrentFolderOrPage() }
-    }
-
-    private func performSearch(_ keyword: String) async {
-        guard let service else { return }
-        loadGeneration += 1
-        let generation = loadGeneration
-        isSearchActive = true
-        isLoading = true
-        errorMessage = nil
-        selection = []
-        lastSelectedKey = nil
-        do {
-            let page = try await service.searchItems(keyword: keyword, space: .team,
-                                                    offset: 0, limit: pageSize)
-            guard generation == loadGeneration else { return }
-            items = page.items
-            totalCount = page.total
-            hasMore = page.hasMore
-            screenTitle = "搜索"
-            isLoading = false
-            prefetchThumbnails()
-        } catch {
-            guard generation == loadGeneration else { return }
-            items = []
-            totalCount = nil
-            hasMore = false
-            isLoading = false
-            errorMessage = error.localizedDescription
-        }
     }
 
     // MARK: - Selection
@@ -1501,6 +1431,9 @@ final class AppModel {
             let ids = Set(targets.map(\.id))
             let removed = items.filter { keys.contains($0.stableKey) }.count
             items.removeAll { keys.contains($0.stableKey) }
+            if removed > 0 {
+                suppressesAutomaticLoadMore = true
+            }
             selection.subtract(keys)
             favorites.subtract(ids)
             if let totalCount {

@@ -119,12 +119,6 @@ struct AppCommands: Commands {
 
             Divider()
 
-            Button("搜索") {
-                model.requestSearchFocus()
-            }
-            .keyboardShortcut("f", modifiers: .command)
-            .disabled(model.sessionState != .ready)
-
             Picker("分组方式", selection: Binding(
                 get: { model.groupMode },
                 set: { model.setGroupMode($0) }

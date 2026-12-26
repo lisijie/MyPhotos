@@ -42,6 +42,7 @@ public enum ItemGrouping {
     public static func sections(
         items: [PhotoItem],
         mode: GroupMode,
+        ascending: Bool = false,
         calendar: Calendar = .current,
         locale: Locale = Locale(identifier: "zh_CN")
     ) -> [DateSection] {
@@ -75,7 +76,7 @@ public enum ItemGrouping {
             buckets[key]?.append(item)
         }
 
-        return order.compactMap { key in
+        let sections = order.compactMap { key -> DateSection? in
             guard let items = buckets[key], let date = dates[key] else { return nil }
             let title: String
             switch mode {
@@ -89,7 +90,9 @@ public enum ItemGrouping {
             title = formatter.string(from: date)
             return DateSection(id: key, title: title, date: date, items: items)
         }
-        .sorted { $0.date > $1.date }
+        // Follow the order the list was fetched in. The timeline is newest
+        // first, while folder/album pages are requested oldest first.
+        return sections.sorted { ascending ? $0.date < $1.date : $0.date > $1.date }
     }
 }
 

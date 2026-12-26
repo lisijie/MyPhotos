@@ -124,20 +124,6 @@ final class DemoServiceTests: XCTestCase {
         XCTAssertFalse(afterRemove.contains(candidate.id))
     }
 
-    func testSearch() async throws {
-        let service = makeService()
-        let results = try await service.searchItems(keyword: "DSC", space: .team,
-                                                    offset: 0, limit: 500)
-        XCTAssertFalse(results.items.isEmpty)
-        XCTAssertTrue(results.items.allSatisfy {
-            $0.filename.localizedCaseInsensitiveContains("DSC")
-        })
-
-        let empty = try await service.searchItems(keyword: "zzzzzz-no-such-photo", space: .team,
-                                                  offset: 0, limit: 100)
-        XCTAssertTrue(empty.items.isEmpty)
-    }
-
     func testPeople() async throws {
         let service = makeService()
         let peoplePage = try await service.fetchPeople(space: .personal)
